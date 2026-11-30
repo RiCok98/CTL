@@ -211,7 +211,8 @@ function render() {
   $("fundOptions").replaceChildren(...funds.map(fund => new Option(fund)));
   const selectedYear = view === "funding" ? $("fundYear").value : $("year").value;
   $("yearBadge").textContent = selectedYear ? selectedYear + " 사업연도" : "전체 사업연도";
-  const messages = [storageError, shared && programs.some(p => p.local) ?
+  const messages = [storageError, window.ctlSheetReconnect && !window.ctlSheetActive ?
+    "구글 시트에 저장하려면 ‘구글 시트 다시 연결’을 눌러 Google 계정을 연결하세요." : "", shared && programs.some(p => p.local) ?
     "이 브라우저의 기존 프로그램은 ‘로컬’로 표시됩니다. 파트와 운영 유형을 지정하고 저장하면 팀에 공유됩니다." : ""].filter(Boolean);
   $("notice").textContent = messages.join(" ");
   $("notice").hidden = !messages.length;
@@ -375,6 +376,9 @@ async function persist(record, deleted = false) {
   const buttons = $("form").querySelectorAll("button");
   buttons.forEach(button => { button.disabled = true; });
   try {
+    if (window.ctlSheetReconnect && !window.ctlSheetActive) {
+      throw new Error("구글 시트를 다시 연결한 뒤 저장하세요.");
+    }
     if (window.ctlSheetActive) {
       if (!window.ctlSheetWritable || deleted || editing) throw new Error("구글 시트에서 프로그램을 수정하세요.");
       await window.ctlSheetSaveProgram(record);
@@ -486,6 +490,10 @@ $("form").addEventListener("submit", async event => {
     }
     if (!editing) { $("query").value = ""; $("statusFilter").value = ""; }
     setView(view === "funding" ? "programs" : view);
+    if (window.ctlSheetActive) {
+      $("notice").textContent = p.name + " 프로그램을 연결된 구글 시트에 저장했습니다.";
+      $("notice").hidden = false;
+    }
   }
 });
 $("remove").onclick = async () => {
@@ -493,6 +501,10 @@ $("remove").onclick = async () => {
       await persist(editing, true)) render();
 };
 $("add").onclick = () => {
+  if (window.ctlSheetReconnect && !window.ctlSheetActive) {
+    $("sheetsOpen").click();
+    return;
+  }
   if (view !== "operations") {
     openEdit();
     return;
@@ -845,6 +857,10 @@ $("operationForm").addEventListener("change", event => {
 for (const id of ["operationYear", "operationFund", "operationPart", "operationLead", "operationProgram"]) $(id).addEventListener("change", renderOperations);
 $("operationForm").addEventListener("submit", async event => {
   event.preventDefault();
+  if (window.ctlSheetReconnect && !window.ctlSheetActive) {
+    $("operationError").textContent = "구글 시트를 다시 연결한 뒤 저장하세요.";
+    return;
+  }
   if (!window.ctlSheetWritable && (shared || window.ctlSheetActive)) return;
   const programId = $("operationEntryProgram").value;
   const program = programs.find(item => item.id === programId);
