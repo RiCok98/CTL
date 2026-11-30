@@ -195,8 +195,8 @@ function renderDashboardDetails(items, comparison) {
   }).join("");
 }
 function render() {
-  $("add").hidden = !["programs", "operations"].includes(view) || !!window.ctlSheetActive ||
-    (view === "operations" && shared);
+  $("add").hidden = !["programs", "operations"].includes(view) || (window.ctlSheetActive && !window.ctlSheetWritable) ||
+    (view === "operations" && shared && !window.ctlSheetWritable);
   $("add").textContent = view === "operations" ? "＋ 지출·실적 등록" : "＋ 프로그램 등록";
   $("export").hidden = !["programs", "operations"].includes(view);
   $("export").textContent = view === "operations" ? "운영 기록 CSV 내보내기" : "CSV 내보내기";
@@ -345,8 +345,8 @@ function openEdit(id) {
   $("extraIndicators").replaceChildren();
   $("indicatorAdd").disabled = false;
   (record.extraIndicators ?? []).forEach((indicator, index) => addIndicator({ ...indicator, id: indicatorId(indicator, index) }));
-  $("legacySpent").hidden = $("legacyExpenses").hidden = !shared;
-  $("form").elements.spent.disabled = !shared;
+  $("legacySpent").hidden = $("legacyExpenses").hidden = !shared || !!window.ctlSheetActive;
+  $("form").elements.spent.disabled = !shared || !!window.ctlSheetActive;
   $("expenses").replaceChildren();
   $("expenseAdd").disabled = false;
   if (shared) for (const expense of record.expenses ?? []) addExpense(expense);
@@ -375,6 +375,12 @@ async function persist(record, deleted = false) {
   const buttons = $("form").querySelectorAll("button");
   buttons.forEach(button => { button.disabled = true; });
   try {
+    if (window.ctlSheetActive) {
+      if (!window.ctlSheetWritable || deleted || editing) throw new Error("구글 시트에서 프로그램을 수정하세요.");
+      await window.ctlSheetSaveProgram(record);
+      $("dialog").close();
+      return true;
+    }
     if (shared && !(deleted && record.local)) {
       const response = await fetch("/api/programs/" + encodeURIComponent(record.id), {
         method: deleted ? "DELETE" : "PUT",
@@ -398,7 +404,7 @@ async function persist(record, deleted = false) {
     $("dialog").close();
     return true;
   } catch (error) {
-    setFormError(shared ? error.message || "공유 저장에 실패했습니다." : "브라우저에 저장할 수 없습니다.");
+    setFormError(shared || window.ctlSheetActive ? error.message || "공유 저장에 실패했습니다." : "브라우저에 저장할 수 없습니다.");
     return false;
   } finally {
     saving = false;
@@ -429,7 +435,7 @@ $("form").addEventListener("submit", async event => {
     setFormError("목표값과 달성값에는 2,400처럼 숫자만 입력하세요. 단위는 단위 칸에 입력합니다.");
     return;
   }
-  p.spent = shared ? Number(p.spent) : editing?.spent ?? 0;
+  p.spent = shared && !window.ctlSheetActive ? Number(p.spent) : editing?.spent ?? 0;
   if (p.lead === "학과주도") p.org = editing?.lead === "학과주도" ? (editing.org ?? "") : "";
   for (const field of operationFields) p[field] = p[field] === "" ? null : Number(p[field]);
   p.priorActual = p.priorActual === "" ? null : Number(p.priorActual);
@@ -491,7 +497,7 @@ $("add").onclick = () => {
     openEdit();
     return;
   }
-  if (shared || window.ctlSheetActive) return;
+  if (!window.ctlSheetWritable && (shared || window.ctlSheetActive)) return;
   openOperationEntry();
 };
 $("close").onclick = $("cancel").onclick = () => $("dialog").close();
@@ -627,7 +633,7 @@ function renderOperations() {
   if (choices.some(program => program.id === previous)) select.value = previous;
   const visible = operatingPrograms();
   const totals = visible.map(programTotals);
-  $("operationNotice").textContent = !local ? "건별 운영 기록은 브라우저에 저장된 프로그램에서 입력할 수 있습니다." :
+  $("operationNotice").textContent = window.ctlSheetWritable ? "새 기록은 연결된 구글 시트에 저장됩니다. 기존 기록은 시트에서 확인할 수 있습니다." : !local ? "건별 운영 기록은 브라우저 또는 호환되는 구글 시트에 저장할 수 있습니다." :
     !programs.length ? "프로그램 관리에서 프로그램을 먼저 등록해 주세요." :
     "이수인원은 회차별 연인원으로 집계합니다.";
   $("operationOpening").textContent = "";
@@ -837,9 +843,9 @@ $("operationForm").addEventListener("change", event => {
   } else setOperationFields();
 });
 for (const id of ["operationYear", "operationFund", "operationPart", "operationLead", "operationProgram"]) $(id).addEventListener("change", renderOperations);
-$("operationForm").addEventListener("submit", event => {
+$("operationForm").addEventListener("submit", async event => {
   event.preventDefault();
-  if (shared || window.ctlSheetActive) return;
+  if (!window.ctlSheetWritable && (shared || window.ctlSheetActive)) return;
   const programId = $("operationEntryProgram").value;
   const program = programs.find(item => item.id === programId);
   if (!program) return;
@@ -895,6 +901,21 @@ $("operationForm").addEventListener("submit", event => {
   const previous = editingOperation;
   const record = { id: previous?.id ?? crypto.randomUUID(), programId, kinds: [...kinds, ...retained], date, label, ...details,
     ...(academic ? { department, facultyMembers } : {}) };
+  if (window.ctlSheetWritable) {
+    const submit = event.currentTarget.querySelector('button[type="submit"]');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    try {
+      await window.ctlSheetSaveOperation(program, record);
+      $("operationDialog").close();
+      $("operationNotice").textContent = "구글 시트에 기록을 저장했습니다.";
+    } catch (error) {
+      fail(error.message);
+    } finally {
+      submit.disabled = false;
+    }
+    return;
+  }
   if (saveOperations(records => {
     if (!previous) return [...records, record];
     if (!records.some(item => item.id === previous.id)) throw new Error("기록이 삭제되었습니다.");
