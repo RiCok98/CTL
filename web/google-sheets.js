@@ -113,7 +113,7 @@
         label: String((department ? fifth : memo) || (expense ? fourth : indicatorName) || ""),
         department: department ? "" : String(third ?? ""),
         amount: expense ? amount : 0,
-        sheetExpense: expense ? { rowIndex: index + 1, original: row } : null,
+        sheetOperation: { tab, rowIndex: index + 1, original: row, department },
         expenseItems: expense ? [{ name: String(fourth ?? ""), amount }] : [],
         achievements: achievement ? [{ indicatorName, value, unit }] : [],
         sheetUrl: "https://docs.google.com/spreadsheets/d/" + bookId + "/edit#gid=" +
@@ -495,81 +495,140 @@
     await write([append("지출·실적", [...expenses, ...metrics])]);
   };
 
-  const expenseEditor = document.createElement("dialog");
-  expenseEditor.setAttribute("aria-labelledby", "sheetExpenseEditTitle");
-  expenseEditor.innerHTML = `
+  const operationEditor = document.createElement("dialog");
+  operationEditor.setAttribute("aria-labelledby", "sheetOperationEditTitle");
+  operationEditor.innerHTML = `
     <form>
-      <div class="row"><h2 id="sheetExpenseEditTitle">지출 수정</h2>
+      <div class="row"><h2 id="sheetOperationEditTitle">지출·실적 수정</h2>
         <button class="secondary" type="button" aria-label="닫기">✕</button></div>
       <div class="fields">
-        <label>지출일<input name="date" type="date" required></label>
+        <label>날짜<input name="date" type="date" required></label>
         <label>학과명<input name="department" maxlength="100"></label>
-        <label>지출 항목<input name="item" maxlength="100" required></label>
-        <label>금액 (원)<input name="amount" type="number" min="0" step="1" required></label>
+        <label>지출 항목<input name="item" maxlength="100"></label>
+        <label>금액 (원)<input name="amount" type="number" min="0" step="1"></label>
         <label class="wide">메모<textarea name="memo" rows="2"></textarea></label>
       </div>
+      <fieldset class="detail-section">
+        <legend>성과 내역</legend>
+        <div data-achievements></div>
+        <button class="secondary" type="button" data-add-achievement>＋ 성과지표 추가</button>
+      </fieldset>
       <p class="notice" role="alert"></p>
       <button class="primary" type="submit">저장</button>
     </form>`;
-  document.body.append(expenseEditor);
-  const expenseForm = expenseEditor.querySelector("form");
-  const expenseSubmit = expenseForm.querySelector('[type="submit"]');
-  const expenseError = expenseForm.querySelector('[role="alert"]');
-  let expenseToEdit;
-  expenseForm.querySelector('[type="button"]').onclick = () => {
-    if (!expenseSubmit.disabled) expenseEditor.close();
+  document.body.append(operationEditor);
+  const editForm = operationEditor.querySelector("form");
+  const editSubmit = editForm.querySelector('[type="submit"]');
+  const editError = editForm.querySelector('[role="alert"]');
+  const achievementRows = editForm.querySelector("[data-achievements]");
+  let operationToEdit;
+  let editIndicators = [];
+  function addEditAchievement(achievement = {}) {
+    const row = byId("operationAchievementTemplate").content.firstElementChild.cloneNode(true);
+    const select = row.querySelector("select");
+    const options = [...editIndicators];
+    if (achievement.indicatorName && !options.some(item => item.indicator === achievement.indicatorName)) {
+      options.push({ indicator: achievement.indicatorName, unit: achievement.unit });
+    }
+    select.replaceChildren(new Option("성과지표 선택", ""), ...options.map(item =>
+      new Option(item.indicator + (item.unit ? " (" + item.unit + ")" : ""), item.indicator)));
+    select.value = achievement.indicatorName ?? "";
+    row.querySelector("input").value = achievement.value ?? "";
+    row.querySelector("button").onclick = () => row.remove();
+    achievementRows.append(row);
+    return select;
+  }
+  editForm.querySelector("[data-add-achievement]").onclick = () => addEditAchievement().focus();
+  editForm.querySelector('[aria-label="닫기"]').onclick = () => {
+    if (!editSubmit.disabled) operationEditor.close();
   };
-  expenseEditor.addEventListener("cancel", event => {
-    if (expenseSubmit.disabled) event.preventDefault();
+  operationEditor.addEventListener("cancel", event => {
+    if (editSubmit.disabled) event.preventDefault();
   });
-  window.ctlSheetEditExpense = id => {
+  window.ctlSheetEditOperation = id => {
     const record = window.ctlSheetOperationRecords?.find(item => item.id === id);
-    if (!window.ctlSheetActive || !record?.sheetExpense) return;
-    expenseToEdit = record;
-    const [, , department, item, amount, , , memo] = record.sheetExpense.original;
-    Object.entries({ date: record.date, department, item, amount, memo }).forEach(([field, value]) => {
-      expenseForm.elements[field].value = value ?? "";
+    const program = records.find(item => item.id === record?.programId);
+    if (!window.ctlSheetActive || !record?.sheetOperation || !program) return;
+    operationToEdit = record;
+    const { original, department: overall } = record.sheetOperation;
+    const [, , department, item, amount, , , memo] = original;
+    editIndicators = indicatorsFor(program).filter(item => item.indicator);
+    Object.entries({ date: record.date, department: overall ? "" : department, item: overall ? "" : item,
+      amount: overall ? "" : amount, memo: overall ? amount : memo }).forEach(([field, value]) => {
+      editForm.elements[field].value = value ?? "";
     });
-    expenseError.textContent = "";
-    expenseEditor.showModal();
+    for (const field of ["department", "item", "amount"]) editForm.elements[field].closest("label").hidden = overall;
+    achievementRows.replaceChildren();
+    for (const achievement of record.achievements) addEditAchievement(achievement);
+    editError.textContent = "";
+    operationEditor.showModal();
   };
-  async function updateSheetExpense(record, values) {
-    const tab = "지출·실적";
-    const {rowIndex, original} = record.sheetExpense;
+  async function updateSheetOperation(record, values, achievements) {
+    const { tab, rowIndex, original, department: overall } = record.sheetOperation;
     const row = rowIndex + 1;
-    const range = encodeURIComponent(quoteTab(tab) + "!A" + row + ":H" + row);
-    const result = await googleApi("/values/" + range, {valueRenderOption: "UNFORMATTED_VALUE"});
+    const end = overall ? "E" : "H";
+    const range = encodeURIComponent(quoteTab(tab) + "!A" + row + ":" + end + row);
+    const result = await googleApi("/values/" + range, { valueRenderOption: "UNFORMATTED_VALUE" });
     const current = result.values?.[0] ?? [];
-    if (Array.from({length: 8}, (_, index) => (current[index] ?? "") !== (original[index] ?? "")).some(Boolean)) {
+    if (Array.from({ length: overall ? 5 : 8 }, (_, index) =>
+      (current[index] ?? "") !== (original[index] ?? "")).some(Boolean)) {
       throw new Error("시트의 해당 행이 변경됐습니다. 최신 기록을 불러온 뒤 다시 수정하세요.");
     }
     const date = typeof original[0] === "number"
       ? Date.parse(values.date + "T00:00:00Z") / 86400000 + 25569 : values.date;
+    const [first, ...additional] = achievements;
     const sheetId = writeSheetIds.get(tab);
-    const requests = [[0, date], [2, values.department], [3, values.item], [4, values.amount], [7, values.memo]]
-      .filter(([column, value]) => (original[column] ?? "") !== value)
+    if (overall) {
+      const existing = await googleApi("/values/" + encodeURIComponent(quoteTab(tab) + "!B2:C5000"));
+      const names = new Set(achievements.map(item => item.name));
+      if ((existing.values ?? []).some(([code, name], index) =>
+        index + 1 !== rowIndex && String(code ?? "").trim() === String(original[1]).trim() && names.has(name))) {
+        throw new Error("부서입력에 이미 등록된 지표가 있습니다. 해당 기록에서 수정하세요.");
+      }
+    }
+    const fields = overall ? [[0, date], [2, first.name], [3, first.value], [4, values.memo]] :
+      [[0, date], [2, values.department], [3, values.item], [4, values.amount], [5, first?.name], [6, first?.value], [7, values.memo]];
+    const requests = fields.filter(([column, value]) => (original[column] ?? "") !== (value ?? ""))
       .map(([column, value]) => updateRow(sheetId, rowIndex, column, [value]));
+    if (additional.length) requests.push(append(tab, additional.map(item => overall
+      ? [date, original[1], item.name, item.value, values.memo]
+      : [date, original[1], values.department, null, null, item.name, item.value, values.memo])));
     if (requests.length) await write(requests);
   }
-  expenseForm.addEventListener("submit", async event => {
+  editForm.addEventListener("submit", async event => {
     event.preventDefault();
-    if (expenseSubmit.disabled || !expenseToEdit) return;
-    const values = Object.fromEntries(new FormData(expenseForm));
-    values.amount = Number(values.amount);
+    if (editSubmit.disabled || !operationToEdit) return;
+    const values = Object.fromEntries(new FormData(editForm));
     values.item = values.item.trim();
-    if (!values.item || !Number.isSafeInteger(values.amount) || values.amount < 0) {
-      expenseError.textContent = "지출 항목과 원 단위 금액을 확인하세요.";
+    values.amount = values.amount === "" ? null : Number(values.amount);
+    const achievements = [...achievementRows.children].map(row => ({
+      name: row.querySelector("select").value,
+      value: parseIndicatorNumber(row.querySelector("input").value)
+    }));
+    if (achievements.some(item => !item.name || !Number.isFinite(item.value)) ||
+        new Set(achievements.map(item => item.name)).size !== achievements.length) {
+      editError.textContent = "성과지표와 달성값을 확인하세요. 같은 지표는 한 번만 선택할 수 있습니다.";
       return;
     }
-    expenseSubmit.disabled = true;
-    expenseError.textContent = "";
+    const overall = operationToEdit.sheetOperation.department;
+    const hasExpense = !overall && !!(values.item || values.amount != null);
+    if (hasExpense && (!values.item || !Number.isSafeInteger(values.amount) || values.amount < 0)) {
+      editError.textContent = "지출 항목과 원 단위 금액을 확인하세요.";
+      return;
+    }
+    if (!hasExpense && !achievements.length) {
+      editError.textContent = "지출 또는 성과 내역을 입력하세요.";
+      return;
+    }
+    editSubmit.disabled = true;
+    editError.textContent = "";
     try {
-      await updateSheetExpense(expenseToEdit, values);
-      expenseEditor.close();
+      await updateSheetOperation(operationToEdit, values, achievements);
+      operationEditor.close();
     } catch (error) {
-      expenseError.textContent = error.message;
+      editError.textContent = error.message;
     } finally {
-      expenseSubmit.disabled = false;
+      editSubmit.disabled = false;
     }
   });
 
