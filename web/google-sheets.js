@@ -448,6 +448,51 @@
       completionStatus(program) === "done" ? "완료 (O)" : completionStatus(program) === "pending" ? "미완료 (X)" : "운영중",
       program.budget];
 
+  window.ctlSheetSaveAllocation = async (program, department, amount) => {
+    const tab = "학과별 예산 배분";
+    let sheetId = writeSheetIds.get(tab);
+    const requests = [];
+    let values = [];
+    if (sheetId == null) {
+      sheetId = crypto.getRandomValues(new Uint32Array(1))[0] >>> 1;
+      requests.push({ addSheet: { properties: { sheetId, title: tab, gridProperties: { frozenRowCount: 1 } } } });
+      requests.push(updateRow(sheetId, 0, 0, [
+        "프로그램코드", "학과명", "배정액 (원)", "누적 집행액 (원)", "배정 잔액 (원)", "집행률", "비고"
+      ]));
+    } else {
+      const range = encodeURIComponent(quoteTab(tab) + "!A1:C");
+      values = (await googleApi("/values/" + range, { valueRenderOption: "UNFORMATTED_VALUE" })).values ?? [];
+      if (values[0]?.[0] !== "프로그램코드" || values[0]?.[1] !== "학과명" || !String(values[0]?.[2] ?? "").startsWith("배정액")) {
+        throw new Error("학과별 예산 배분 탭의 A~C열 제목을 확인하세요.");
+      }
+    }
+    const key = value => String(value ?? "").trim().normalize("NFC").toLowerCase();
+    const matches = values.flatMap(([code, name], index) =>
+      index > 0 && key(code) === key(program.code) && key(name) === key(department) ? [index] : []);
+    if (matches.length > 1) throw new Error("시트에 같은 학과의 배정 행이 여러 개 있습니다. 한 행으로 정리해 주세요.");
+    const existing = matches[0];
+    const rowIndex = existing ?? Math.max(1, values.length);
+    if (existing != null) {
+      requests.push(updateRow(sheetId, rowIndex, 2, [amount]));
+    } else {
+      const row = rowIndex + 1;
+      const source = quoteTab(activityTab);
+      const newRow = cells([program.code, department, amount]);
+      newRow.values.push(...[
+        `=SUMIFS(${source}!E2:E,${source}!B2:B,A${row},${source}!C2:C,B${row})`,
+        `=C${row}-D${row}`,
+        `=IF(C${row}>0,D${row}/C${row},"")`
+      ].map((formulaValue, index) => ({
+        userEnteredValue: { formulaValue },
+        ...(index === 2 ? { userEnteredFormat: { numberFormat: { type: "PERCENT", pattern: "0.0%" } } } : {})
+      })));
+      requests.push({ updateCells: {
+        start: { sheetId, rowIndex, columnIndex: 0 }, rows: [newRow], fields: "userEnteredValue,userEnteredFormat.numberFormat"
+      } });
+    }
+    await write(requests);
+  };
+
   function insertMetrics(requests, metrics) {
     if (!metrics.length) return;
     const sheetId = writeSheetIds.get(indicatorTab);
