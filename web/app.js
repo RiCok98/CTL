@@ -338,7 +338,7 @@ function addIndicator(indicator = {}) {
 }
 $("indicatorAdd").onclick = () => addIndicator().querySelector("input").focus();
 function openEdit(id) {
-  if (window.ctlSheetProgram?.(id)) return;
+  if (id && window.ctlSheetProgram?.(id)) return;
   editing = programs.find(p => p.id === id);
   const record = editing || { name: "", fund: $("fund").value, year: Number(view === "funding" ? $("fundYear").value : $("year").value) || thisYear, part: $(view === "operations" ? "operationPart" : view === "funding" ? "fundPart" : "part").value, lead: $(view === "funding" ? "fundLead" : "lead").value, org: "", budget: 0, spent: 0, target: 0, actual: 0, unit: "", owner: accountName };
   for (const input of $("form").querySelectorAll("[name]")) input.value = record[input.name] ?? "";
