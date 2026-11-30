@@ -638,6 +638,26 @@
       faculty.map(member => member.type ? teacherLabel(member.type) : "").join(", ")];
   }
 
+  async function allocateOperationId() {
+    const prefix = "CTL_OPERATION_";
+    const range = encodeURIComponent(quoteTab(activityTab) + "!J2:J");
+    const [data, metadata] = await Promise.all([
+      activityColumnCount >= 10 ? googleApi("/values/" + range, { valueRenderOption: "UNFORMATTED_VALUE" }) : { values: [] },
+      googleApi("", { fields: "namedRanges(name)" })
+    ]);
+    const used = (data.values ?? []).map(([id]) => id);
+    for (const {name} of metadata.namedRanges ?? []) {
+      if (name.startsWith(prefix)) used.push(name.slice(prefix.length));
+    }
+    const id = nextProgramCode(used);
+    // Reserve the ID atomically with the record write, using the stable ID header cell.
+    return { id, reservation: { addNamedRange: { namedRange: {
+      namedRangeId: "ctl_operation_" + id.toLowerCase(), name: prefix + id,
+      range: { sheetId: writeSheetIds.get(activityTab), startRowIndex: 0, endRowIndex: 1,
+        startColumnIndex: 9, endColumnIndex: 10 }
+    } } } };
+  }
+
   window.ctlSheetSaveOperation = async (program, record, allocation = null) => {
     if (!program.code) throw new Error("파트 탭 Y열에 프로그램코드를 입력하고 최신 기록을 다시 불러오세요.");
     const achievements = operationAchievements(record);
@@ -652,13 +672,14 @@
         [date, program.code, item.indicatorName, item.value, record.label]))]);
       return;
     }
-    const suffix = activitySuffix(record, record.id);
+    const { id, reservation } = await allocateOperationId();
+    const suffix = activitySuffix(record, id);
     const expenses = (record.expenseItems ?? []).map(item =>
       [date, program.code, record.department, item.name, item.amount, null, null, ...suffix]);
     const metrics = achievements.map(item =>
       [date, program.code, record.department, null, null, item.indicatorName, item.value, ...suffix]);
     const budget = allocation == null ? [] : await allocationRequests(program, record.department, allocation);
-    await write([...budget, ...await activityColumnRequests(), append(activityTab, [...expenses, ...metrics])]);
+    await write([...budget, ...await activityColumnRequests(), reservation, append(activityTab, [...expenses, ...metrics])]);
   };
 
   window.ctlSheetUpdateOperation = async (record, draft, allocation = null) => {
@@ -682,7 +703,8 @@
     const [expense, ...additionalExpenses] = draft.expenseItems ?? [];
     const department = draft.department ?? record.department;
     const memo = draft.label;
-    const suffix = activitySuffix(draft, original[9] || crypto.randomUUID());
+    const operationId = !overall && !original[9] ? await allocateOperationId() : null;
+    const suffix = activitySuffix(draft, original[9] || operationId?.id);
     const sheetId = writeSheetIds.get(tab);
     if (overall) {
       const existing = await googleApi("/values/" + encodeURIComponent(quoteTab(tab) + "!B2:C5000"));
@@ -719,6 +741,7 @@
     } else if (extraRows.length) {
       requests.push(append(tab, extraRows));
     }
+    if (operationId) requests.unshift(operationId.reservation);
     const budget = overall || allocation == null ? [] : await allocationRequests({ code: original[1] }, department, allocation);
     if (requests.length || budget.length) {
       await write(overall ? requests : [...budget, ...await activityColumnRequests(), ...requests]);
