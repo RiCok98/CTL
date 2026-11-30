@@ -649,7 +649,7 @@ function renderOperations() {
     const groupMetrics = [["신청", "applicants", "명"], ["이수", "people", "명"], ["운영", "hours", "시간"]]
       .filter(([, field]) => group.some(record => record[field] != null))
       .map(([label, field, unit]) => label + " " + number(group.reduce((total, record) => total + (record[field] ?? 0), 0)) + unit);
-    const heading = hasOperation(first, "programAverage") ? `<tr class="operation-group"><th colspan="10">${esc(names.get(first.programId))} · 프로그램 전체 평균</th></tr>` : first.department ? `<tr class="operation-group"><th colspan="10">
+    const heading = hasOperation(first, "programAverage") ? `<tr class="operation-group"><th colspan="10">${esc(names.get(first.programId))} · 부서입력(만족도 및 사후검사)</th></tr>` : first.department ? `<tr class="operation-group"><th colspan="10">
       ${esc(names.get(first.programId))} · ${esc(first.department)}${operationFaculty(first).length ?
         " · " + operationFaculty(first).map(member => esc(member.name)).join(", ") : ""}
       <small>${group.length}건 · 집행 ${won(sum(group.filter(record => hasOperation(record, "expense")), "amount"))}${groupMetrics.length ? " · " + groupMetrics.join(" · ") : ""}</small>
@@ -769,7 +769,7 @@ $("operationSummary").addEventListener("click", event => {
   if (id) { $("operationProgram").value = id; renderOperations(); }
 });
 function operationTypeLabel(kind) {
-  return { expense: "지출", application: "신청", session: "운영실적", indicator: "성과 달성값", programAverage: "프로그램 전체 평균" }[kind] ?? "";
+  return { expense: "지출", application: "신청", session: "운영실적", indicator: "성과 달성값", programAverage: "부서입력(만족도 및 사후검사)" }[kind] ?? "";
 }
 function expenseDraft() {
   return [...$("operationExpenseRows").children].map(row => ({
@@ -854,7 +854,7 @@ $("operationForm").addEventListener("submit", event => {
   const overall = kinds.includes("programAverage");
   if (!kinds.length && !retained.length) return fail("기록 유형을 하나 이상 선택하세요.");
   if (!date) return fail("날짜를 입력하세요.");
-  if (overall && kinds.length !== 1) return fail("프로그램 전체 평균은 별도 기록으로 저장하세요.");
+  if (overall && kinds.length !== 1) return fail("‘부서입력(만족도 및 사후검사)’은 별도 기록으로 저장하세요.");
   for (const field of ["people", "hours", "applicants", "requestedHours"]) {
     if (old?.[field] != null) details[field] = old[field];
   }
@@ -881,7 +881,7 @@ $("operationForm").addEventListener("submit", event => {
       details.achievements.push({ ...indicator, value });
     }
   }
-  if (!label) label = overall ? "프로그램 전체 평균" : kinds.includes("indicator") ? "성과 기록" : "기존 운영 기록";
+  if (!label) label = overall ? "부서입력(만족도 및 사후검사)" : kinds.includes("indicator") ? "성과 기록" : "기존 운영 기록";
   const department = String(data.get("department") ?? "").trim();
   const academic = program.lead === "학과주도" && !overall;
   const facultyMembers = academic ? [...$("operationFacultyRows").children].map(row => ({
