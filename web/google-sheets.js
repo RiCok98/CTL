@@ -556,6 +556,32 @@
     await write(requests);
   }
 
+  function nextProgramCode(codes) {
+    let highest = 0;
+    for (const code of codes) {
+      const match = /^ST_(\d+)$/i.exec(String(code ?? "").trim());
+      const number = match ? Number(match[1]) : 0;
+      if (Number.isSafeInteger(number)) highest = Math.max(highest, number);
+    }
+    if (highest >= Number.MAX_SAFE_INTEGER) throw new Error("프로그램 코드 번호 범위를 초과했습니다.");
+    return "ST_" + String(highest + 1).padStart(2, "0");
+  }
+  async function allocateProgramCode() {
+    const query = new URLSearchParams({ valueRenderOption: "UNFORMATTED_VALUE" });
+    for (const tab of tabNames) query.append("ranges", quoteTab(tab) + "!Y5:Y");
+    for (const [tab, col] of [[indicatorTab, "A"], [activityTab, "B"], ["부서입력", "B"], ["학과별 예산 배분", "A"]]) {
+      if (writeSheetIds.has(tab)) query.append("ranges", quoteTab(tab) + "!" + col + "2:" + col);
+    }
+    const [data, metadata] = await Promise.all([
+      googleApi("/values:batchGet", query), googleApi("", {fields: "namedRanges(name)"})
+    ]);
+    const codes = data.valueRanges.flatMap(range => (range.values ?? []).map(([code]) => code));
+    for (const {name} of metadata.namedRanges ?? []) {
+      if (name.startsWith("CTL_PROGRAM_")) codes.push(name.slice("CTL_PROGRAM_".length));
+    }
+    return nextProgramCode(codes);
+  }
+
   window.ctlSheetSaveProgram = async (program, existing) => {
     if (existing) return editSheetProgram(program, existing);
     const tab = tabNames[labels.indexOf(program.part)];
@@ -563,7 +589,7 @@
     if (records.some(item => item.parent.title === tab && item.row >= 503)) {
       throw new Error("파트 탭의 등록 범위가 가득 찼습니다.");
     }
-    const code = crypto.randomUUID();
+    const code = await allocateProgramCode();
     const row = programValues(program);
     const update = (columnIndex, values) => ({ updateCells: {
       start: { sheetId, rowIndex: 4, columnIndex }, rows: [cells(values)], fields: "userEnteredValue"
@@ -575,6 +601,11 @@
       destination: { sheetId, startRowIndex: 4, endRowIndex: 5, startColumnIndex: 8, endColumnIndex: 12 },
       pasteType: "PASTE_FORMULA"
     } }, update(0, row), update(16, [program.teachers.map(member => [member.name, member.type, member.affiliation].filter(Boolean).join(" / ")).join("\n")]), update(24, [code])];
+    // Reserve the code in the same batch, so two app sessions cannot insert the same code.
+    requests.push({ addNamedRange: { namedRange: {
+      namedRangeId: "ctl_program_" + code.toLowerCase(), name: "CTL_PROGRAM_" + code,
+      range: { sheetId, startRowIndex: 4, endRowIndex: 5, startColumnIndex: 24, endColumnIndex: 25 }
+    } } });
     const metrics = metricRows(code, program);
     insertMetrics(requests, metrics);
     await write(requests);
