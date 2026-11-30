@@ -133,3 +133,6 @@ nav button[aria-pressed=true] { box-shadow: inset 3px 0 var(--ys-cyan); }
   .operation-expense-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .operation-expense-remove { grid-column: 2; justify-self: end; }
 }
+
+.operation-group th { background: var(--mint); color: var(--ink); border-top: 1px solid var(--line); }
+.operation-group small { font-weight: 400; margin-left: 10px; color: var(--muted); }

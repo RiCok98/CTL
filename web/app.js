@@ -23,24 +23,32 @@ function programOperations(id) {
 }
 const primaryIndicatorId = "primary";
 const indicatorId = (indicator, index) => indicator.id ?? "existing-" + index;
-const operationKinds = record => record.kinds ?? [record.kind];
+function operationKinds(record) {
+  const kinds = record.kinds ?? [record.kind];
+  const hasApplication = record.applicants != null || record.requestedHours != null;
+  return hasApplication && !kinds.includes("application") ? [...kinds, "application"] : kinds;
+}
+function operationAchievements(record) {
+  return record.achievements ?? (record.indicatorId ? [{
+    indicatorId: record.indicatorId, indicatorName: record.indicatorName, unit: record.unit, value: record.value
+  }] : []);
+}
 const hasOperation = (record, kind) => operationKinds(record).includes(kind);
 function programTotals(program) {
   const records = programOperations(program.id);
   if (!records.length) return program;
-  const sessions = records.filter(record => hasOperation(record, "session"));
-  const addSession = (base, field) => sessions.some(record => record[field] != null)
-    ? (base ?? 0) + sessions.reduce((total, record) => total + (record[field] ?? 0), 0) : base;
-  const achievements = records.filter(record => hasOperation(record, "indicator"));
+  const addRecordValue = (base, field) => records.some(record => record[field] != null)
+    ? (base ?? 0) + records.reduce((total, record) => total + (record[field] ?? 0), 0) : base;
+  const achievements = records.flatMap(operationAchievements);
   const achieved = (base, id) => (base ?? 0) +
     sum(achievements.filter(record => record.indicatorId === id), "value");
   return {
     ...program,
     spent: (program.spent ?? 0) + sum(records.filter(record => hasOperation(record, "expense")), "amount"),
-    applicants: addSession(program.applicants, "applicants"),
-    requestedHours: addSession(program.requestedHours, "requestedHours"),
-    completions: addSession(program.completions, "people"),
-    operatingHours: addSession(program.operatingHours, "hours"),
+    applicants: addRecordValue(program.applicants, "applicants"),
+    requestedHours: addRecordValue(program.requestedHours, "requestedHours"),
+    completions: addRecordValue(program.completions, "people"),
+    operatingHours: addRecordValue(program.operatingHours, "hours"),
     actual: achieved(program.actual, primaryIndicatorId),
     extraIndicators: (program.extraIndicators ?? []).map((indicator, index) => ({
       ...indicator, actual: achieved(indicator.actual, indicatorId(indicator, index))
@@ -539,7 +547,8 @@ function operationCsvRows() {
       const expense = hasOperation(record, "expense");
       rows.push([program.year, program.part, program.name, record.date, operationKinds(record).map(operationTypeLabel).join(" · "),
         record.label, expense ? record.amount : "", record.people ?? "", record.hours ?? "",
-        record.applicants ?? "", record.requestedHours ?? "", record.indicatorName ?? "", record.unit ?? "", record.value ?? "",
+        record.applicants ?? "", record.requestedHours ?? "", operationAchievements(record).map(i => i.indicatorName).join(" / "),
+        operationAchievements(record).map(i => i.unit).join(" / "), operationAchievements(record).map(i => i.value).join(" / "),
         record.department ?? "", operationFaculty(record).map(member => member.name).join(" / "),
         operationFaculty(record).map(member => member.type ? teacherLabel(member.type) : "—").join(" / "),
         (record.expenseItems ?? []).map(item => item.name + " " + won(item.amount)).join(" / ")]);
@@ -620,7 +629,18 @@ function renderOperations() {
   ).join("") || '<tr><td colspan="12">조건에 맞는 프로그램이 없습니다.</td></tr>';
   const names = new Map(visible.map(program => [program.id, program.name]));
   const records = local ? operationRecords.filter(record => names.has(record.programId)).slice().reverse() : [];
-  $("operationRows").innerHTML = records.map(record => `
+  const groups = Map.groupBy(records, operationGroupKey);
+  $("operationRows").innerHTML = [...groups.values()].map(group => {
+    const first = group[0];
+    const groupMetrics = [["신청", "applicants", "명"], ["이수", "people", "명"], ["운영", "hours", "시간"]]
+      .filter(([, field]) => group.some(record => record[field] != null))
+      .map(([label, field, unit]) => label + " " + number(group.reduce((total, record) => total + (record[field] ?? 0), 0)) + unit);
+    const heading = first.department ? `<tr class="operation-group"><th colspan="10">
+      ${esc(names.get(first.programId))} · ${esc(first.department)}${operationFaculty(first).length ?
+        " · " + operationFaculty(first).map(member => esc(member.name)).join(", ") : ""}
+      <small>${group.length}건 · 집행 ${won(sum(group.filter(record => hasOperation(record, "expense")), "amount"))}${groupMetrics.length ? " · " + groupMetrics.join(" · ") : ""}</small>
+      </th></tr>` : "";
+    return heading + group.map(record => `
     <tr><td>${esc(names.get(record.programId))}</td><td>${esc(record.date)}</td><td>${operationKinds(record).map(operationTypeLabel).join(" · ")}</td>
     <td>${esc(record.label)}${(record.expenseItems ?? []).map(item => "<br><small class=hint>" + esc(item.name) + " " + won(item.amount) + "</small>").join("")}</td><td>${[record.department, ...operationFaculty(record).map(member =>
       member.name + (member.type ? " (" + teacherLabel(member.type) + ")" : ""))].filter(Boolean).map(esc).join("<br>") || "—"}</td><td>${hasOperation(record, "expense") ? won(record.amount) : "—"}</td>
@@ -629,28 +649,75 @@ function renderOperations() {
     <td>${[
       record.applicants == null ? "" : "신청 " + number(record.applicants) + "명",
       record.requestedHours == null ? "" : "신청 운영 " + number(record.requestedHours) + "시간",
-      hasOperation(record, "indicator") ? esc(record.indicatorName) + " +" + number(record.value) + " " + esc(record.unit) : ""
+      ...operationAchievements(record).map(i => esc(i.indicatorName) + " +" + number(i.value) + " " + esc(i.unit))
     ].filter(Boolean).join("<br>") || "—"}</td>
-    <td><button class="edit danger" type="button" data-remove-operation="${esc(record.id)}">삭제</button></td></tr>`
-  ).join("") || '<tr><td colspan="10">표시할 운영 기록이 없습니다.</td></tr>';
+    <td><div class="actions"><button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>
+    <button class="edit danger" type="button" data-remove-operation="${esc(record.id)}">삭제</button></div></td></tr>`).join("");
+  }).join("") || '<tr><td colspan="10">표시할 운영 기록이 없습니다.</td></tr>';
 }
-function openOperationEntry() {
+function operationGroupKey(record) {
+  if (!record.department?.trim()) return record.id;
+  const normalize = value => String(value ?? "").trim().replace(/\s+/g, " ").normalize("NFC");
+  const faculty = operationFaculty(record).map(member => JSON.stringify([normalize(member.name), normalize(member.type)])).sort();
+  return JSON.stringify([record.programId, normalize(record.department), faculty]);
+}
+let editingOperation;
+function openOperationEntry(record) {
   if (!programs.length) {
     $("operationNotice").textContent = "프로그램 관리에서 프로그램을 먼저 등록하세요.";
     return;
   }
-  $("operationForm").reset();
+  editingOperation = record;
+  const form = $("operationForm");
+  form.reset();
+  $("operationDialogTitle").textContent = record ? "지출·실적 수정" : "지출·실적 등록";
   $("operationFacultyRows").replaceChildren();
+  for (const member of operationFaculty(record ?? {})) addOperationFaculty(member);
   $("operationExpenseRows").replaceChildren();
-  addOperationExpense();
+  const items = record?.expenseItems ?? (record?.amount ? [{name: record.label, amount: record.amount}] : []);
+  for (const item of items.length ? items : [{}]) addOperationExpense(item);
   const select = $("operationEntryProgram");
   select.replaceChildren(new Option("프로그램 선택", ""), ...programs.map(programOption));
   const filtered = operatingPrograms();
-  select.value = $("operationProgram").value || (filtered.length === 1 ? filtered[0].id : "");
+  select.value = record?.programId || $("operationProgram").value || (filtered.length === 1 ? filtered[0].id : "");
+  select.disabled = !!record;
+  if (record) {
+    for (const field of ["date", "label", "department", "people", "hours", "applicants", "requestedHours"]) {
+      form.elements[field].value = record[field] ?? "";
+    }
+    for (const input of form.querySelectorAll('[name="kind"]')) input.checked = hasOperation(record, input.value);
+  }
   $("operationError").textContent = "";
   updateOperationEntry();
   $("operationDialog").showModal();
 }
+function availableAchievements(program) {
+  return program ? [
+    { indicatorId: primaryIndicatorId, indicatorName: program.indicator || "기본 성과지표", unit: program.unit },
+    ...(program.extraIndicators ?? []).map((indicator, index) => ({
+      indicatorId: indicatorId(indicator, index), indicatorName: indicator.indicator, unit: indicator.unit
+    }))
+  ] : [];
+}
+function addAchievementRow(previous = {}) {
+  const row = $("operationAchievementTemplate").content.firstElementChild.cloneNode(true);
+  const program = programs.find(item => item.id === $("operationEntryProgram").value);
+  const options = availableAchievements(program);
+  if (previous.indicatorId && !options.some(item => item.indicatorId === previous.indicatorId)) options.push(previous);
+  const select = row.querySelector(".achievement-indicator");
+  select.replaceChildren(new Option("지표 선택", ""), ...options.map(item =>
+    new Option(item.indicatorName + " (" + item.unit + ")", item.indicatorId)));
+  select.value = previous.indicatorId ?? "";
+  row.querySelector(".achievement-value").value = previous.value ?? "";
+  row.querySelector("button").onclick = () => {
+    row.remove();
+    if (!$("operationAchievementRows").childElementCount) addAchievementRow();
+    $("operationAchievementAdd").focus();
+  };
+  $("operationAchievementRows").append(row);
+  return row;
+}
+$("operationAchievementAdd").onclick = () => addAchievementRow().querySelector("select").focus();
 function updateOperationEntry() {
   const program = programs.find(item => item.id === $("operationEntryProgram").value);
   const academic = program?.lead === "학과주도";
@@ -659,23 +726,23 @@ function updateOperationEntry() {
   $("operationFacultyGroup").hidden = !academic;
   $("operationFacultyGroup").disabled = !academic;
   $("operationDepartment").querySelector("input").required = academic;
-  const select = $("operationIndicator");
-  select.replaceChildren(...(program ? [
-    new Option((program.indicator || "기본 성과지표") + " (" + program.unit + ")", primaryIndicatorId),
-    ...(program.extraIndicators ?? []).map((indicator, index) =>
-      new Option(indicator.indicator + " (" + indicator.unit + ")", indicatorId(indicator, index)))
-  ] : []));
+  $("operationAchievementRows").replaceChildren();
+  const previous = operationAchievements(editingOperation ?? {});
+  for (const achievement of previous.length ? previous : [{}]) addAchievementRow(achievement);
   setOperationFields();
 }
-$("operationFacultyAdd").onclick = () => {
+function addOperationFaculty(member = {}) {
   const row = $("operationFacultyTemplate").content.firstElementChild.cloneNode(true);
+  row.querySelector(".operation-faculty-name").value = member.name ?? "";
+  row.querySelector(".operation-faculty-type").value = member.type ?? "";
   row.querySelector(".operation-faculty-remove").onclick = () => {
     row.remove();
     $("operationFacultyAdd").focus();
   };
   $("operationFacultyRows").append(row);
-  row.querySelector("input").focus();
-};
+  return row;
+}
+$("operationFacultyAdd").onclick = () => addOperationFaculty().querySelector("input").focus();
 $("operationClose").onclick = () => $("operationDialog").close();
 $("operationEntryProgram").addEventListener("change", updateOperationEntry);
 $("operationSummary").addEventListener("click", event => {
@@ -683,7 +750,7 @@ $("operationSummary").addEventListener("click", event => {
   if (id) { $("operationProgram").value = id; renderOperations(); }
 });
 function operationTypeLabel(kind) {
-  return { expense: "지출", session: "신청·운영 실적", indicator: "성과 달성값" }[kind] ?? "";
+  return { expense: "지출", application: "신청", session: "운영실적", indicator: "성과 달성값" }[kind] ?? "";
 }
 function expenseDraft() {
   return [...$("operationExpenseRows").children].map(row => ({
@@ -695,8 +762,10 @@ function renderExpenseTotal() {
   const amounts = expenseDraft().filter(item => Number.isSafeInteger(item.amount) && item.amount > 0);
   $("operationExpenseTotal").textContent = "합계 " + won(sum(amounts, "amount"));
 }
-function addOperationExpense() {
+function addOperationExpense(item = {}) {
   const row = $("operationExpenseTemplate").content.firstElementChild.cloneNode(true);
+  row.querySelector(".operation-expense-name").value = item.name ?? "";
+  row.querySelector(".operation-expense-amount").value = item.amount ?? "";
   row.querySelector(".operation-expense-remove").onclick = () => {
     row.remove();
     if (!$("operationExpenseRows").childElementCount) addOperationExpense();
@@ -711,13 +780,13 @@ $("operationExpenseAdd").onclick = () => addOperationExpense().querySelector("in
 $("operationExpenseRows").addEventListener("input", renderExpenseTotal);
 function setOperationFields() {
   const kinds = [...$("operationForm").querySelectorAll('[name="kind"]:checked')].map(input => input.value);
-  const labels = { expense: "지출 메모 (선택)", session: "회차·운영 내용", indicator: "성과 기록 내용" };
+  const labels = { expense: "지출 메모 (선택)", application: "신청 내용", session: "회차·운영 내용", indicator: "성과 기록 내용" };
   $("operationLabel").textContent = kinds.length === 1 ? labels[kinds[0]] : "항목·회차";
   $("operationForm").elements.label.required = !(kinds.length === 1 && kinds[0] === "expense");
   $("operationAmount").hidden = $("operationAmount").disabled = !kinds.includes("expense");
+  $("operationIndicatorField").hidden = $("operationIndicatorField").disabled = !kinds.includes("indicator");
   for (const [id, type] of [["operationPeople", "session"],
-    ["operationHours", "session"], ["operationApplicants", "session"], ["operationRequested", "session"],
-    ["operationIndicatorField", "indicator"], ["operationActual", "indicator"]]) {
+    ["operationHours", "session"], ["operationApplicants", "application"], ["operationRequested", "application"]]) {
     const active = kinds.includes(type);
     $(id).hidden = !active;
     $(id).querySelector("input, select").disabled = !active;
@@ -763,22 +832,34 @@ $("operationForm").addEventListener("submit", event => {
   }
   if (kinds.includes("session")) {
     const people = Number(data.get("people")), hours = Number(data.get("hours"));
+    if (!Number.isSafeInteger(people) || people < 0 || !Number.isFinite(hours) || hours < 0) {
+      return fail("운영실적의 이수인원과 운영시간을 확인하세요.");
+    }
+    Object.assign(details, { people, hours });
+  }
+  if (kinds.includes("application")) {
     const optional = key => data.get(key) === "" ? null : Number(data.get(key));
     const applicants = optional("applicants"), requestedHours = optional("requestedHours");
-    if (!Number.isSafeInteger(people) || people < 0 || !Number.isFinite(hours) || hours < 0 ||
+    if ((applicants == null && requestedHours == null) ||
         (applicants != null && (!Number.isSafeInteger(applicants) || applicants < 0)) ||
         (requestedHours != null && (!Number.isFinite(requestedHours) || requestedHours < 0))) {
-      return fail("신청·운영 실적의 인원과 시간을 확인하세요.");
+      return fail("신청인원 또는 신청 운영시간을 입력하세요.");
     }
-    Object.assign(details, { people, hours, applicants, requestedHours });
+    Object.assign(details, { applicants, requestedHours });
   }
   if (kinds.includes("indicator")) {
-    const selected = data.get("indicatorId");
-    const indicator = selected === primaryIndicatorId ? program :
-      (program.extraIndicators ?? []).find((item, index) => indicatorId(item, index) === selected);
-    const value = parseIndicatorNumber(data.get("indicatorValue"));
-    if (!indicator || !Number.isFinite(value)) return fail("성과지표와 추가 달성값을 확인하세요.");
-    Object.assign(details, { indicatorId: selected, indicatorName: indicator.indicator || "기본 성과지표", unit: indicator.unit, value });
+    const options = [...availableAchievements(program), ...operationAchievements(editingOperation ?? {})];
+    const used = new Set();
+    details.achievements = [];
+    for (const row of $("operationAchievementRows").children) {
+      const id = row.querySelector("select").value;
+      const indicator = options.find(item => item.indicatorId === id);
+      const value = parseIndicatorNumber(row.querySelector("input").value);
+      if (!indicator || !Number.isFinite(value)) return fail("각 성과지표와 추가 달성값을 확인하세요.");
+      if (used.has(id)) return fail("같은 성과지표는 한 기록에서 한 번만 선택하세요.");
+      used.add(id);
+      details.achievements.push({ ...indicator, value });
+    }
   }
   const department = String(data.get("department") ?? "").trim();
   const academic = program.lead === "학과주도";
@@ -790,16 +871,27 @@ $("operationForm").addEventListener("submit", event => {
     $("operationError").textContent = "학과명을 입력하고, 추가한 운영교원마다 이름과 유형을 입력하세요.";
     return;
   }
-  const record = { id: crypto.randomUUID(), programId, kinds, date, label, ...details,
+  const previous = editingOperation;
+  const record = { id: previous?.id ?? crypto.randomUUID(), programId, kinds, date, label, ...details,
     ...(academic ? { department, facultyMembers } : {}) };
-  if (saveOperations(records => [...records, record])) {
+  if (saveOperations(records => {
+    if (!previous) return [...records, record];
+    if (!records.some(item => item.id === previous.id)) throw new Error("기록이 삭제되었습니다.");
+    return records.map(item => item.id === previous.id ? record : item);
+  })) {
     $("operationDialog").close();
-    $("operationNotice").textContent = "기록을 추가했습니다. 프로그램 관리에도 누적 반영됩니다.";
+    $("operationNotice").textContent = previous ? "기록을 수정했습니다. 변경된 합계가 반영됩니다." : "기록을 추가했습니다. 프로그램 관리에도 누적 반영됩니다.";
   } else {
     $("operationError").textContent = "운영 기록을 저장하지 못했습니다. 브라우저 저장 공간을 확인하세요.";
   }
 });
 $("operationRows").addEventListener("click", event => {
+  const editId = event.target.closest("[data-edit-operation]")?.dataset.editOperation;
+  if (editId) {
+    const record = operationRecords.find(item => item.id === editId);
+    if (record) openOperationEntry(record);
+    return;
+  }
   const id = event.target.closest("[data-remove-operation]")?.dataset.removeOperation;
   if (id && confirm("이 운영 기록을 삭제할까요?")) saveOperations(records => records.filter(record => record.id !== id));
 });
