@@ -888,6 +888,12 @@ $("operationAchievementAdd").onclick = () => addAchievementRow().querySelector("
 function updateOperationEntry() {
   const program = programs.find(item => item.id === $("operationEntryProgram").value);
   const academic = program?.lead === "학과주도" && !operationTypesSelected().includes("programAverage");
+  const allocation = $("operationAllocation");
+  if (allocation) {
+    const enabled = academic && !!program.code && window.ctlSheetWritable && !!window.ctlSheetSaveAllocation;
+    allocation.hidden = !enabled;
+    allocation.querySelector("input").disabled = !enabled;
+  }
   $("operationDepartment").hidden = !academic;
   $("operationDepartment").querySelector("input").disabled = !academic;
   $("operationFacultyGroup").hidden = !academic;
@@ -1038,6 +1044,11 @@ $("operationForm").addEventListener("submit", async event => {
     $("operationError").textContent = "학과명을 입력하고, 추가한 운영교원마다 이름과 유형을 입력하세요.";
     return;
   }
+  const allocationText = data.get("allocationAmount");
+  const allocation = allocationText == null || allocationText === "" ? null : Number(allocationText);
+  if (allocation != null && (!Number.isSafeInteger(allocation) || allocation < 0)) {
+    return fail("학과 배정액은 0 이상의 원 단위 정수로 입력하세요.");
+  }
   const previous = editingOperation;
   const record = { id: previous?.id ?? crypto.randomUUID(), programId, kinds: [...kinds, ...retained], date, label, ...details,
     ...(academic ? { department, facultyMembers } : {}) };
@@ -1046,8 +1057,8 @@ $("operationForm").addEventListener("submit", async event => {
     if (submit.disabled) return;
     submit.disabled = true;
     try {
-      if (previous?.sheetOperation) await window.ctlSheetUpdateOperation(previous, record);
-      else await window.ctlSheetSaveOperation(program, record);
+      if (previous?.sheetOperation) await window.ctlSheetUpdateOperation(previous, record, allocation);
+      else await window.ctlSheetSaveOperation(program, record, allocation);
       $("operationDialog").close();
       $("operationNotice").textContent = "구글 시트에 기록을 저장했습니다.";
     } catch (error) {
