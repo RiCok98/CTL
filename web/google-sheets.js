@@ -87,6 +87,19 @@
     }
   }
 
+  function readOperationFaculty(memo) {
+    const text = String(memo ?? "");
+    const split = text.lastIndexOf(" · ");
+    const suffix = text.slice(split < 0 ? 0 : split + 3);
+    const members = suffix.split(", ").map(entry =>
+      /^(.+?) \((일반전임교원|직원|전담전임교원 – (산학전담|강의전담|교육전담))\)$/.exec(entry));
+    if (!members.every(Boolean)) return { label: text, facultyMembers: [] };
+    return {
+      label: split < 0 ? "" : text.slice(0, split),
+      facultyMembers: members.map(([, name, role, specialty]) => ({ name, type: specialty ?? role }))
+    };
+  }
+
   function readOperationHistory(programs, activityRows, departmentRows, sheetIds) {
     const byCode = new Map(programs.filter(program => program.code).map(program => [program.code, program]));
     const entries = (rows, tab, department) => rows.flatMap((row, index) => {
@@ -110,7 +123,7 @@
         kinds: department ? ["programAverage"] : [
           ...(expense ? ["expense"] : []), ...(achievement ? ["indicator"] : [])
         ],
-        label: String((department ? fifth : memo) || (expense ? fourth : indicatorName) || ""),
+        ...(department ? { label: String(fifth ?? "") } : readOperationFaculty(memo)),
         department: department ? "" : String(third ?? ""),
         amount: expense ? amount : 0,
         sheetOperation: { tab, rowIndex: index + 1, original: row, department },
