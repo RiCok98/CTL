@@ -284,6 +284,12 @@ function updateOrganizationField() {
   const form = $("form");
   const lead = form.elements.lead.value;
   const beforeDepartmentSelection = lead === "학과주도";
+  const allocation = $("allocationMode");
+  if (allocation) {
+    allocation.hidden = !beforeDepartmentSelection || !window.ctlSheetWritable;
+    form.elements.allocationMode.disabled = allocation.hidden;
+    if (!form.elements.allocationMode.value) form.elements.allocationMode.value = "연간";
+  }
   $("orgField").hidden = beforeDepartmentSelection;
   form.elements.org.disabled = beforeDepartmentSelection;
   $("orgLabel").textContent = lead === "부서주도" ? "주관 부서명" : "주관 학과·부서명";
@@ -661,18 +667,21 @@ function operatingPrograms({ ignoreProgram = false } = {}) {
 }
 const programOption = program => new Option(program.name + " · " + (program.year || "—") + " · " + (program.part || "미분류"), program.id);
 const departmentBudgetKey = text => String(text ?? "").trim().normalize("NFC").toLowerCase();
+const departmentSemesterKey = (program, name, semester) =>
+  JSON.stringify([departmentBudgetKey(name), program?.allocationMode === "학기별" ? String(semester ?? "") : ""]);
 function departmentBudgetRows(program, allocations, records) {
   const departments = new Map();
-  const departmentFor = name => {
-    const key = departmentBudgetKey(name);
-    if (!key) return null;
-    if (!departments.has(key)) departments.set(key, { name: String(name).trim(), allocated: null, spent: 0 });
+  const departmentFor = (name, semester) => {
+    if (!departmentBudgetKey(name)) return null;
+    const key = departmentSemesterKey(program, name, semester);
+    if (!departments.has(key)) departments.set(key, { name: String(name).trim(),
+      semester: program.allocationMode === "학기별" ? String(semester ?? "") : "", allocated: null, spent: 0 });
     return departments.get(key);
   };
-  for (const [index, [code, name, amount]] of allocations.entries()) {
+  for (const [index, [code, name, amount, , , , , semester]] of allocations.entries()) {
     if (!program.code || departmentBudgetKey(code) !== departmentBudgetKey(program.code) || typeof amount !== "number" ||
         !Number.isFinite(amount) || amount < 0) continue;
-    const department = departmentFor(name);
+    const department = departmentFor(name, semester);
     if (department) {
       department.allocated = (department.allocated ?? 0) + amount;
       department.allocationRow ??= index + 2;
@@ -680,7 +689,7 @@ function departmentBudgetRows(program, allocations, records) {
   }
   for (const record of records) {
     if (record.programId !== program.id || !hasOperation(record, "expense")) continue;
-    const department = departmentFor(record.department);
+    const department = departmentFor(record.department, record.semester);
     if (department) department.spent += record.amount;
   }
   return [...departments.values()].sort((a, b) => a.name.localeCompare(b.name, "ko"));
@@ -694,13 +703,14 @@ function displayAllocation(total, budget) {
   if (total == null) return "—";
   return won(total) + (budget > 0 ? `<br><small class="hint">배정률 ${pct(total, budget)}</small>` : "");
 }
-function openDepartmentBudget(program, name = "", amount = null) {
+function openDepartmentBudget(program, name = "", amount = null, semester = "") {
   const dialog = document.createElement("dialog");
   dialog.setAttribute("aria-label", "학과별 배정액");
   dialog.innerHTML = `<form><div class="row"><h2>학과별 배정액</h2>
     <button class="secondary" type="button" aria-label="닫기">✕</button></div>
     <p class="hint"></p><div class="fields">
     <label>학과명<input name="department" required maxlength="100"></label>
+    ${program.allocationMode === "학기별" ? '<label>학기<select name="semester" required><option value="">선택</option><option>1학기</option><option>2학기</option></select></label>' : ""}
     <label>배정액 (원)<input name="amount" type="number" min="0" step="1" required></label></div>
     <p class="notice" role="alert"></p><button class="primary" type="submit">저장</button></form>`;
   const form = dialog.querySelector("form");
@@ -709,6 +719,7 @@ function openDepartmentBudget(program, name = "", amount = null) {
   form.elements.department.value = name;
   form.elements.department.readOnly = !!name;
   form.elements.amount.value = amount ?? "";
+  if (form.elements.semester) form.elements.semester.value = semester;
   form.querySelector('[type="button"]').onclick = () => { if (!submit.disabled) dialog.close(); };
   dialog.addEventListener("close", () => dialog.remove());
   dialog.addEventListener("cancel", event => { if (submit.disabled) event.preventDefault(); });
@@ -724,7 +735,7 @@ function openDepartmentBudget(program, name = "", amount = null) {
     }
     submit.disabled = true;
     try {
-      await window.ctlSheetSaveAllocation(program, department, allocated);
+      await window.ctlSheetSaveAllocation(program, department, allocated, form.elements.semester?.value ?? "");
       dialog.close();
       $("operationNotice").textContent = "학과별 배정액을 구글 시트에 저장했습니다.";
     } catch (failure) {
@@ -736,17 +747,17 @@ function openDepartmentBudget(program, name = "", amount = null) {
   document.body.append(dialog);
   dialog.showModal();
 }
-function allocationButton(program, name, amount, label) {
+function allocationButton(program, name, amount, label, semester = "") {
   if (!program?.code || !window.ctlSheetWritable || !window.ctlSheetSaveAllocation) return "";
   return `<button class="secondary" type="button" data-allocation-program="${esc(program.id)}"
-    data-allocation-name="${esc(name)}" data-allocation-amount="${amount ?? ""}">${esc(label)}</button>`;
+    data-allocation-name="${esc(name)}" data-allocation-amount="${amount ?? ""}" data-allocation-semester="${esc(semester)}">${esc(label)}</button>`;
 }
 $("operationPanel").addEventListener("click", event => {
   const button = event.target.closest("[data-allocation-program]");
   if (!button) return;
   const program = programs.find(item => item.id === button.dataset.allocationProgram);
   if (program) openDepartmentBudget(program, button.dataset.allocationName,
-    button.dataset.allocationAmount === "" ? null : Number(button.dataset.allocationAmount));
+    button.dataset.allocationAmount === "" ? null : Number(button.dataset.allocationAmount), button.dataset.allocationSemester);
 });
 function renderOperations() {
   const local = !shared && !window.ctlSheetActive;
@@ -781,7 +792,7 @@ function renderOperations() {
   const academicById = new Map(academic.map(program => [program.id, program]));
   const allocations = window.ctlSheetActive ? window.ctlSheetAllocations ?? [] : [];
   const budgets = new Map(academic.map(program => [program.id, new Map(
-    departmentBudgetRows(program, allocations, source).map(item => [departmentBudgetKey(item.name), item])
+    departmentBudgetRows(program, allocations, source).map(item => [departmentSemesterKey(program, item.name, item.semester), item])
   )]));
   const actions = $("allocationActions");
   if (actions) actions.innerHTML = academic.map(program => allocationButton(program, "", null,
@@ -798,11 +809,11 @@ function renderOperations() {
     return heading + group.map(record => {
       const program = academicById.get(record.programId);
       const key = departmentBudgetKey(record.department);
-      const item = budgets.get(record.programId)?.get(key);
+      const item = program ? budgets.get(record.programId)?.get(departmentSemesterKey(program, record.department, record.semester)) : null;
       const amount = item?.allocated;
       return `
     <tr><td>${esc(names.get(record.programId))}</td><td>${esc(record.date)}</td><td>${displayedOperationKinds(record).map(operationTypeLabel).join(" · ")}</td>
-    <td>${[record.department, ...operationFaculty(record).map(member =>
+    <td>${[record.department, record.semester || (program?.allocationMode === "학기별" && record.department ? "학기 미지정" : ""), ...operationFaculty(record).map(member =>
       member.name + (member.type ? " (" + teacherLabel(member.type) + ")" : ""))].filter(Boolean).map(esc).join("<br>") || "—"}</td>
     <td>${program && key ? (amount == null ? "미배정" : won(amount)) : "—"}</td>
     <td>${hasOperation(record, "expense") ? won(record.amount) +
@@ -819,13 +830,14 @@ function renderOperations() {
   const activeDepartments = new Map();
   for (const record of records) {
     if (!activeDepartments.has(record.programId)) activeDepartments.set(record.programId, new Set());
-    activeDepartments.get(record.programId).add(departmentBudgetKey(record.department));
+    const program = academicById.get(record.programId);
+    if (program) activeDepartments.get(record.programId).add(departmentSemesterKey(program, record.department, record.semester));
   }
   const allocationOnly = academic.flatMap(program => [...budgets.get(program.id)].filter(([key]) =>
     !activeDepartments.get(program.id)?.has(key)).map(([, item]) =>
-    `<tr><td>${esc(program.name)}</td><td>—</td><td>배정</td><td>${esc(item.name)}</td>
+    `<tr><td>${esc(program.name)}</td><td>—</td><td>배정</td><td>${esc(item.name)}${item.semester ? "<br>" + esc(item.semester) : ""}</td>
     <td>${won(item.allocated)}</td><td>—</td><td>${won(item.allocated - item.spent)}</td><td>—</td>
-    <td><div class="actions">${allocationButton(program, item.name, item.allocated, "수정")}
+    <td><div class="actions">${allocationButton(program, item.name, item.allocated, "수정", item.semester)}
       ${window.ctlSheetAllocationUrl ? `<a href="${esc(window.ctlSheetAllocationUrl)}&amp;range=A${item.allocationRow}"
         target="_blank" rel="noopener">시트에서 열기</a>` : ""}</div></td></tr>`)).join("");
   $("operationRows").innerHTML = history + allocationOnly || '<tr><td colspan="9">표시할 운영 기록이 없습니다.</td></tr>';
@@ -835,7 +847,7 @@ function operationGroupKey(record) {
   if (!record.department?.trim()) return record.id;
   const normalize = value => String(value ?? "").trim().replace(/\s+/g, " ").normalize("NFC");
   const faculty = operationFaculty(record).map(member => JSON.stringify([normalize(member.name), normalize(member.type)])).sort();
-  return JSON.stringify([record.programId, normalize(record.department), faculty]);
+  return JSON.stringify([record.programId, normalize(record.department), record.semester ?? "", faculty]);
 }
 let editingOperation;
 function openOperationEntry(record) {
@@ -864,8 +876,8 @@ function openOperationEntry(record) {
       : input.value !== "programAverage" && !!record && hasOperation(record, "programAverage");
   if (record) {
     if (form.elements.memo) form.elements.memo.value = record.label ?? "";
-    for (const field of ["date", "department"]) {
-      form.elements[field].value = record[field] ?? "";
+    for (const field of ["date", "department", "semester"]) {
+      if (form.elements[field]) form.elements[field].value = record[field] ?? "";
     }
     for (const input of form.querySelectorAll('[name="kind"]')) input.checked = hasOperation(record, input.value);
   }
@@ -913,12 +925,13 @@ function updateOperationAllocationAmount() {
   const field = form.elements.allocationAmount;
   if (!field || field.disabled) return;
   const program = programs.find(item => item.id === $("operationEntryProgram").value);
-  const department = departmentBudgetKey(form.elements.department.value);
+  const semester = form.elements.semester?.value ?? "";
+  const department = departmentSemesterKey(program, form.elements.department.value, semester);
   const key = JSON.stringify([program?.id, department]);
   if (field.dataset.departmentKey === key) return;
   field.dataset.departmentKey = key;
   const match = departmentBudgetRows(program, window.ctlSheetAllocations ?? [], [])
-    .find(item => departmentBudgetKey(item.name) === department);
+    .find(item => departmentSemesterKey(program, item.name, item.semester) === department);
   field.value = match?.allocated ?? "";
 }
 function updateOperationEntry() {
@@ -932,6 +945,14 @@ function updateOperationEntry() {
     field.disabled = !enabled;
     field.required = enabled;
     updateOperationAllocationAmount();
+  }
+  const semester = $("operationSemester");
+  if (semester) {
+    const required = academic && program.allocationMode === "학기별";
+    semester.hidden = !required;
+    const field = semester.querySelector("select");
+    field.disabled = !required;
+    field.required = required;
   }
   $("operationDepartment").hidden = !academic;
   $("operationDepartment").querySelector("input").disabled = !academic;
@@ -963,6 +984,7 @@ $("operationEntryProgram").addEventListener("change", () => {
   updateOperationEntry();
 });
 $("operationForm").elements.department.addEventListener("input", updateOperationAllocationAmount);
+$("operationForm").elements.semester?.addEventListener("change", updateOperationAllocationAmount);
 $("operationSummary").addEventListener("click", event => {
   const id = event.target.closest("[data-filter-operation]")?.dataset.filterOperation;
   if (id) { $("operationProgram").value = id; renderOperations(); }
@@ -1062,6 +1084,8 @@ $("operationForm").addEventListener("submit", async event => {
   if (needsAllocation && (!department || !Number.isSafeInteger(allocation) || allocation < 0)) {
     return fail("학과명과 0 이상의 원 단위 배정액을 입력하세요.");
   }
+  const semester = String(data.get("semester") ?? "");
+  if (needsAllocation && program.allocationMode === "학기별" && !["1학기", "2학기"].includes(semester)) return fail("학기를 선택하세요.");
   const allocationOnly = !old && !kinds.length && needsAllocation;
   if (!kinds.length && !retained.length && !allocationOnly) return fail("기록 유형을 하나 이상 선택하세요.");
   if (!allocationOnly && !date) return fail("날짜를 입력하세요.");
@@ -1101,16 +1125,16 @@ $("operationForm").addEventListener("submit", async event => {
   }
   const previous = editingOperation;
   const record = allocationOnly ? null : { id: previous?.id ?? crypto.randomUUID(), programId, kinds: [...kinds, ...retained], date, label, ...details,
-    ...(academic ? { department, facultyMembers } : {}) };
+    ...(academic ? { department, facultyMembers, semester } : {}) };
   if (window.ctlSheetWritable) {
     const submit = event.currentTarget.querySelector('button[type="submit"]');
     if (submit.disabled) return;
     submit.disabled = true;
     try {
       const current = needsAllocation ? departmentBudgetRows(program, window.ctlSheetAllocations ?? [], [])
-        .find(item => departmentBudgetKey(item.name) === departmentBudgetKey(department))?.allocated : null;
+        .find(item => departmentSemesterKey(program, item.name, item.semester) === departmentSemesterKey(program, department, semester))?.allocated : null;
       const changed = allocation === current ? null : allocation;
-      if (allocationOnly) await window.ctlSheetSaveAllocation(program, department, allocation);
+      if (allocationOnly) await window.ctlSheetSaveAllocation(program, department, allocation, semester);
       else if (previous?.sheetOperation) await window.ctlSheetUpdateOperation(previous, record, changed);
       else await window.ctlSheetSaveOperation(program, record, changed);
       $("operationDialog").close();
