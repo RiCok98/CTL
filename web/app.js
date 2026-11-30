@@ -658,6 +658,53 @@ function operatingPrograms({ ignoreProgram = false } = {}) {
     (!$("operationLead").value || program.lead === $("operationLead").value));
 }
 const programOption = program => new Option(program.name + " · " + (program.year || "—") + " · " + (program.part || "미분류"), program.id);
+function departmentBudgetRows(program, allocations, records) {
+  const departments = new Map();
+  const keyFor = text => String(text ?? "").trim().normalize("NFC").toLowerCase();
+  const departmentFor = name => {
+    const key = keyFor(name);
+    if (!key) return null;
+    if (!departments.has(key)) departments.set(key, { name: String(name).trim(), allocated: null, spent: 0 });
+    return departments.get(key);
+  };
+  for (const [code, name, amount] of allocations) {
+    if (!program.code || keyFor(code) !== keyFor(program.code) || typeof amount !== "number" ||
+        !Number.isFinite(amount) || amount < 0) continue;
+    const department = departmentFor(name);
+    if (department) department.allocated = (department.allocated ?? 0) + amount;
+  }
+  for (const record of records) {
+    if (record.programId !== program.id || !hasOperation(record, "expense")) continue;
+    const department = departmentFor(record.department);
+    if (department) department.spent += record.amount;
+  }
+  return [...departments.values()].sort((a, b) => a.name.localeCompare(b.name, "ko"));
+}
+function renderDepartmentBudgets(programs, records) {
+  let section = $("departmentBudgets");
+  if (!section) {
+    section = document.createElement("section");
+    section.id = "departmentBudgets";
+    section.style.marginTop = "22px";
+    $("operationSummary").closest(".tablewrap").after(section);
+  }
+  const academic = programs.filter(program => program.lead === "학과주도");
+  section.hidden = !academic.length;
+  const allocations = window.ctlSheetActive ? window.ctlSheetAllocations ?? [] : [];
+  section.innerHTML = academic.length ? "<h2>학과별 예산 배분</h2>" + academic.map(program => {
+    const rows = departmentBudgetRows(program, allocations, records);
+    const assigned = rows.reduce((total, item) => total + (item.allocated ?? 0), 0);
+    const remaining = program.budget - assigned;
+    return `<section style="margin-top:12px"><div class="row"><strong>${esc(program.name)}</strong>
+      <span class="hint">전체 예산 ${won(program.budget)} · 배정 합계 ${won(assigned)} · ${remaining < 0
+        ? "초과 배정 " + won(-remaining) : "미배분 " + won(remaining)}</span></div>
+      <div class="tablewrap"><table><thead><tr><th>학과</th><th>배정액</th><th>누적 집행액</th><th>배정 잔액</th><th>집행률</th></tr></thead>
+      <tbody>${rows.map(item => `<tr><td>${esc(item.name)}</td><td>${item.allocated == null ? "미배정" : won(item.allocated)}</td>
+      <td>${won(item.spent)}</td><td>${item.allocated == null ? "—" : won(item.allocated - item.spent)}</td>
+      <td>${item.allocated ? pct(item.spent, item.allocated) : "—"}</td></tr>`).join("") ||
+      '<tr><td colspan="5">학과별 예산 배분 또는 지출 기록이 없습니다.</td></tr>'}</tbody></table></div></section>`;
+  }).join("") : "";
+}
 function renderOperations() {
   const local = !shared && !window.ctlSheetActive;
   selectOptions($("operationYear"), "전체 연도", [...new Set(programs.map(p => p.year).filter(Boolean))].sort((a,b) => b-a));
@@ -687,6 +734,7 @@ function renderOperations() {
   ).join("") || '<tr><td colspan="11">조건에 맞는 프로그램이 없습니다.</td></tr>';
   const names = new Map(visible.map(program => [program.id, program.name]));
   const source = window.ctlSheetActive ? window.ctlSheetOperationRecords ?? [] : local ? operationRecords : [];
+  renderDepartmentBudgets(visible, source);
   const records = source.filter(record => names.has(record.programId) && displayedOperationKinds(record).length).reverse();
   const groups = Map.groupBy(records, operationGroupKey);
   $("operationRows").innerHTML = [...groups.values()].map(group => {
