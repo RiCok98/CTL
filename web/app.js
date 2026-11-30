@@ -671,7 +671,7 @@ function renderOperations() {
   if (choices.some(program => program.id === previous)) select.value = previous;
   const visible = operatingPrograms();
   const totals = visible.map(programTotals);
-  $("operationNotice").textContent = window.ctlSheetWritable ? "새 기록은 연결된 구글 시트에 저장됩니다. 기존 기록은 시트에서 확인할 수 있습니다." : !local ? "건별 운영 기록은 브라우저 또는 호환되는 구글 시트에 저장할 수 있습니다." :
+  $("operationNotice").textContent = window.ctlSheetWritable ? "구글 시트에 저장된 지출·실적 기록입니다." : !local ? "건별 운영 기록은 브라우저 또는 호환되는 구글 시트에 저장할 수 있습니다." :
     !programs.length ? "프로그램 관리에서 프로그램을 먼저 등록해 주세요." :
     "";
   $("operationOpening").textContent = "";
@@ -686,7 +686,8 @@ function renderOperations() {
     <td>${completionLabels[completionStatus(p)]}</td></tr>`
   ).join("") || '<tr><td colspan="11">조건에 맞는 프로그램이 없습니다.</td></tr>';
   const names = new Map(visible.map(program => [program.id, program.name]));
-  const records = local ? operationRecords.filter(record => names.has(record.programId) && displayedOperationKinds(record).length).slice().reverse() : [];
+  const source = window.ctlSheetActive ? window.ctlSheetOperationRecords ?? [] : local ? operationRecords : [];
+  const records = source.filter(record => names.has(record.programId) && displayedOperationKinds(record).length).reverse();
   const groups = Map.groupBy(records, operationGroupKey);
   $("operationRows").innerHTML = [...groups.values()].map(group => {
     const first = group[0];
@@ -700,8 +701,9 @@ function renderOperations() {
     <td>${esc(record.label)}${(record.expenseItems ?? []).map(item => "<br><small class=hint>" + esc(item.name) + " " + won(item.amount) + "</small>").join("")}</td><td>${[record.department, ...operationFaculty(record).map(member =>
       member.name + (member.type ? " (" + teacherLabel(member.type) + ")" : ""))].filter(Boolean).map(esc).join("<br>") || "—"}</td><td>${hasOperation(record, "expense") ? won(record.amount) : "—"}</td>
     <td>${operationAchievements(record).map(i => esc(i.indicatorName) + " · " + number(i.value) + " " + esc(i.unit)).join("<br>") || "—"}</td>
-    <td><div class="actions"><button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>
-    <button class="edit danger" type="button" data-remove-operation="${esc(record.id)}">삭제</button></div></td></tr>`).join("");
+    <td>${record.sheetUrl ? '<a href="' + esc(record.sheetUrl) + '" target="_blank" rel="noopener">시트에서 열기</a>' :
+      `<div class="actions"><button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>
+    <button class="edit danger" type="button" data-remove-operation="${esc(record.id)}">삭제</button></div>`}</td></tr>`).join("");
   }).join("") || '<tr><td colspan="8">표시할 운영 기록이 없습니다.</td></tr>';
 }
 function operationGroupKey(record) {
