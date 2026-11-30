@@ -34,14 +34,28 @@ function operationAchievements(record) {
   }] : []);
 }
 const hasOperation = (record, kind) => operationKinds(record).includes(kind);
+function indicatorAggregation(indicator) {
+  return /만족|역량|점수|의사소통|자기주도|학업\s*성취|학업성취/i.test(indicator.indicator ?? "") ||
+    /^(점|점수|score)$/i.test((indicator.unit ?? "").trim()) ? "average" : "sum";
+}
 function programTotals(program) {
   const records = programOperations(program.id);
   if (!records.length) return program;
   const addRecordValue = (base, field) => records.some(record => record[field] != null)
     ? (base ?? 0) + records.reduce((total, record) => total + (record[field] ?? 0), 0) : base;
-  const achievements = records.flatMap(operationAchievements);
-  const achieved = (base, id) => (base ?? 0) +
-    sum(achievements.filter(record => record.indicatorId === id), "value");
+  const achieved = (indicator, id) => {
+    const average = indicatorAggregation(indicator) === "average";
+    const entries = records.flatMap(record => operationAchievements(record)
+      .filter(item => item.indicatorId === id)
+      .map(item => ({ value: item.value, date: record.date, overall: hasOperation(record, "programAverage") })));
+    const overall = entries.reduce((latest, entry) =>
+      entry.overall && (!latest || entry.date >= latest.date) ? entry : latest, null);
+    if (average && overall) return overall.value;
+    const values = entries.filter(entry => !entry.overall).map(entry => entry.value);
+    if (!values.length) return indicator.actual ?? 0;
+    const total = values.reduce((n, value) => n + value, 0);
+    return average ? total / values.length : (indicator.actual ?? 0) + total;
+  };
   return {
     ...program,
     spent: (program.spent ?? 0) + sum(records.filter(record => hasOperation(record, "expense")), "amount"),
@@ -49,9 +63,9 @@ function programTotals(program) {
     requestedHours: addRecordValue(program.requestedHours, "requestedHours"),
     completions: addRecordValue(program.completions, "people"),
     operatingHours: addRecordValue(program.operatingHours, "hours"),
-    actual: achieved(program.actual, primaryIndicatorId),
+    actual: achieved(program, primaryIndicatorId),
     extraIndicators: (program.extraIndicators ?? []).map((indicator, index) => ({
-      ...indicator, actual: achieved(indicator.actual, indicatorId(indicator, index))
+      ...indicator, actual: achieved(indicator, indicatorId(indicator, index))
     }))
   };
 }
@@ -635,7 +649,7 @@ function renderOperations() {
     const groupMetrics = [["신청", "applicants", "명"], ["이수", "people", "명"], ["운영", "hours", "시간"]]
       .filter(([, field]) => group.some(record => record[field] != null))
       .map(([label, field, unit]) => label + " " + number(group.reduce((total, record) => total + (record[field] ?? 0), 0)) + unit);
-    const heading = first.department ? `<tr class="operation-group"><th colspan="10">
+    const heading = hasOperation(first, "programAverage") ? `<tr class="operation-group"><th colspan="10">${esc(names.get(first.programId))} · 프로그램 전체 평균</th></tr>` : first.department ? `<tr class="operation-group"><th colspan="10">
       ${esc(names.get(first.programId))} · ${esc(first.department)}${operationFaculty(first).length ?
         " · " + operationFaculty(first).map(member => esc(member.name)).join(", ") : ""}
       <small>${group.length}건 · 집행 ${won(sum(group.filter(record => hasOperation(record, "expense")), "amount"))}${groupMetrics.length ? " · " + groupMetrics.join(" · ") : ""}</small>
@@ -649,13 +663,14 @@ function renderOperations() {
     <td>${[
       record.applicants == null ? "" : "신청 " + number(record.applicants) + "명",
       record.requestedHours == null ? "" : "신청 운영 " + number(record.requestedHours) + "시간",
-      ...operationAchievements(record).map(i => esc(i.indicatorName) + " +" + number(i.value) + " " + esc(i.unit))
+      ...operationAchievements(record).map(i => esc(i.indicatorName) + " · " + number(i.value) + " " + esc(i.unit))
     ].filter(Boolean).join("<br>") || "—"}</td>
     <td><div class="actions"><button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>
     <button class="edit danger" type="button" data-remove-operation="${esc(record.id)}">삭제</button></div></td></tr>`).join("");
   }).join("") || '<tr><td colspan="10">표시할 운영 기록이 없습니다.</td></tr>';
 }
 function operationGroupKey(record) {
+  if (hasOperation(record, "programAverage")) return "program-average:" + record.programId;
   if (!record.department?.trim()) return record.id;
   const normalize = value => String(value ?? "").trim().replace(/\s+/g, " ").normalize("NFC");
   const faculty = operationFaculty(record).map(member => JSON.stringify([normalize(member.name), normalize(member.type)])).sort();
@@ -681,8 +696,10 @@ function openOperationEntry(record) {
   const filtered = operatingPrograms();
   select.value = record?.programId || $("operationProgram").value || (filtered.length === 1 ? filtered[0].id : "");
   select.disabled = !!record;
+  for (const input of form.querySelectorAll('[name="kind"]')) input.disabled =
+    input.value !== "programAverage" && !!record && hasOperation(record, "programAverage");
   if (record) {
-    for (const field of ["date", "label", "department", "people", "hours", "applicants", "requestedHours"]) {
+    for (const field of ["date", "label", "department"]) {
       form.elements[field].value = record[field] ?? "";
     }
     for (const input of form.querySelectorAll('[name="kind"]')) input.checked = hasOperation(record, input.value);
@@ -693,20 +710,22 @@ function openOperationEntry(record) {
 }
 function availableAchievements(program) {
   return program ? [
-    { indicatorId: primaryIndicatorId, indicatorName: program.indicator || "기본 성과지표", unit: program.unit },
+    { indicatorId: primaryIndicatorId, indicatorName: program.indicator || "기본 성과지표", unit: program.unit, aggregation: indicatorAggregation(program) },
     ...(program.extraIndicators ?? []).map((indicator, index) => ({
-      indicatorId: indicatorId(indicator, index), indicatorName: indicator.indicator, unit: indicator.unit
+      indicatorId: indicatorId(indicator, index), indicatorName: indicator.indicator, unit: indicator.unit, aggregation: indicatorAggregation(indicator)
     }))
   ] : [];
 }
+const operationTypesSelected = () => [...$("operationForm").querySelectorAll('[name="kind"]:checked')].map(input => input.value);
 function addAchievementRow(previous = {}) {
   const row = $("operationAchievementTemplate").content.firstElementChild.cloneNode(true);
   const program = programs.find(item => item.id === $("operationEntryProgram").value);
-  const options = availableAchievements(program);
+  const overall = operationTypesSelected().includes("programAverage");
+  const options = availableAchievements(program).filter(item => !overall || item.aggregation === "average");
   if (previous.indicatorId && !options.some(item => item.indicatorId === previous.indicatorId)) options.push(previous);
   const select = row.querySelector(".achievement-indicator");
   select.replaceChildren(new Option("지표 선택", ""), ...options.map(item =>
-    new Option(item.indicatorName + " (" + item.unit + ")", item.indicatorId)));
+    new Option(item.indicatorName + " (" + item.unit + " · " + (item.aggregation === "average" ? "평균" : "합계") + ")", item.indicatorId)));
   select.value = previous.indicatorId ?? "";
   row.querySelector(".achievement-value").value = previous.value ?? "";
   row.querySelector("button").onclick = () => {
@@ -720,7 +739,7 @@ function addAchievementRow(previous = {}) {
 $("operationAchievementAdd").onclick = () => addAchievementRow().querySelector("select").focus();
 function updateOperationEntry() {
   const program = programs.find(item => item.id === $("operationEntryProgram").value);
-  const academic = program?.lead === "학과주도";
+  const academic = program?.lead === "학과주도" && !operationTypesSelected().includes("programAverage");
   $("operationDepartment").hidden = !academic;
   $("operationDepartment").querySelector("input").disabled = !academic;
   $("operationFacultyGroup").hidden = !academic;
@@ -750,7 +769,7 @@ $("operationSummary").addEventListener("click", event => {
   if (id) { $("operationProgram").value = id; renderOperations(); }
 });
 function operationTypeLabel(kind) {
-  return { expense: "지출", application: "신청", session: "운영실적", indicator: "성과 달성값" }[kind] ?? "";
+  return { expense: "지출", application: "신청", session: "운영실적", indicator: "성과 달성값", programAverage: "프로그램 전체 평균" }[kind] ?? "";
 }
 function expenseDraft() {
   return [...$("operationExpenseRows").children].map(row => ({
@@ -779,18 +798,19 @@ function addOperationExpense(item = {}) {
 $("operationExpenseAdd").onclick = () => addOperationExpense().querySelector("input").focus();
 $("operationExpenseRows").addEventListener("input", renderExpenseTotal);
 function setOperationFields() {
-  const kinds = [...$("operationForm").querySelectorAll('[name="kind"]:checked')].map(input => input.value);
-  const labels = { expense: "지출 메모 (선택)", application: "신청 내용", session: "회차·운영 내용", indicator: "성과 기록 내용" };
-  $("operationLabel").textContent = kinds.length === 1 ? labels[kinds[0]] : "항목·회차";
-  $("operationForm").elements.label.required = !(kinds.length === 1 && kinds[0] === "expense");
+  const kinds = operationTypesSelected();
+  const overall = kinds.includes("programAverage");
+  const needsAchievement = kinds.includes("indicator") || overall;
+  $("operationLabel").textContent = overall ? "검사·설문 메모 (선택)" :
+    kinds.includes("indicator") ? "항목·회차 (선택)" : "지출 메모 (선택)";
+  $("operationForm").elements.label.required = false;
   $("operationAmount").hidden = $("operationAmount").disabled = !kinds.includes("expense");
-  $("operationIndicatorField").hidden = $("operationIndicatorField").disabled = !kinds.includes("indicator");
-  for (const [id, type] of [["operationPeople", "session"],
-    ["operationHours", "session"], ["operationApplicants", "application"], ["operationRequested", "application"]]) {
-    const active = kinds.includes(type);
-    $(id).hidden = !active;
-    $(id).querySelector("input, select").disabled = !active;
-  }
+  $("operationIndicatorField").hidden = $("operationIndicatorField").disabled = !needsAchievement;
+  $("achievementHeading").textContent = overall ? "구글폼 등에서 집계한 전체 평균" : "성과 달성값";
+  $("achievementHelp").textContent = overall ?
+    "학과 구분 없이 지표별 전체 평균을 입력하세요. 프로그램 현황에는 가장 최근 날짜의 전체 평균을 표시합니다." :
+    "참여인원·참여시간은 합산하고, 만족도·역량검사 등 점수는 기록된 값의 평균으로 표시합니다.";
+
 }
 function saveOperations(change) {
   try {
@@ -805,7 +825,16 @@ function saveOperations(change) {
   return true;
 }
 $("operationForm").addEventListener("change", event => {
-  if (event.target.name === "kind") setOperationFields();
+  if (event.target.name !== "kind") return;
+  if (event.target.value === "programAverage") {
+    for (const input of event.currentTarget.querySelectorAll('[name="kind"]')) {
+      if (input.value !== "programAverage") {
+        input.disabled = event.target.checked;
+        if (event.target.checked) input.checked = false;
+      }
+    }
+    updateOperationEntry();
+  } else setOperationFields();
 });
 for (const id of ["operationYear", "operationFund", "operationPart", "operationLead", "operationProgram"]) $(id).addEventListener("change", renderOperations);
 $("operationForm").addEventListener("submit", event => {
@@ -820,8 +849,15 @@ $("operationForm").addEventListener("submit", event => {
   let label = String(data.get("label") ?? "").trim();
   const details = {};
   const fail = message => { $("operationError").textContent = message; };
-  if (!kinds.length) return fail("기록 유형을 하나 이상 선택하세요.");
-  if (!date || (!label && !(kinds.length === 1 && kinds[0] === "expense"))) return fail("날짜와 항목·회차를 입력하세요.");
+  const old = editingOperation;
+  const retained = old ? operationKinds(old).filter(kind => kind === "application" || kind === "session") : [];
+  const overall = kinds.includes("programAverage");
+  if (!kinds.length && !retained.length) return fail("기록 유형을 하나 이상 선택하세요.");
+  if (!date) return fail("날짜를 입력하세요.");
+  if (overall && kinds.length !== 1) return fail("프로그램 전체 평균은 별도 기록으로 저장하세요.");
+  for (const field of ["people", "hours", "applicants", "requestedHours"]) {
+    if (old?.[field] != null) details[field] = old[field];
+  }
   if (kinds.includes("expense")) {
     const expenseItems = expenseDraft();
     const amount = sum(expenseItems, "amount");
@@ -830,25 +866,9 @@ $("operationForm").addEventListener("submit", event => {
     Object.assign(details, { amount, expenseItems });
     if (!label) label = expenseItems[0].name + (expenseItems.length > 1 ? " 외 " + (expenseItems.length - 1) + "건" : "");
   }
-  if (kinds.includes("session")) {
-    const people = Number(data.get("people")), hours = Number(data.get("hours"));
-    if (!Number.isSafeInteger(people) || people < 0 || !Number.isFinite(hours) || hours < 0) {
-      return fail("운영실적의 이수인원과 운영시간을 확인하세요.");
-    }
-    Object.assign(details, { people, hours });
-  }
-  if (kinds.includes("application")) {
-    const optional = key => data.get(key) === "" ? null : Number(data.get(key));
-    const applicants = optional("applicants"), requestedHours = optional("requestedHours");
-    if ((applicants == null && requestedHours == null) ||
-        (applicants != null && (!Number.isSafeInteger(applicants) || applicants < 0)) ||
-        (requestedHours != null && (!Number.isFinite(requestedHours) || requestedHours < 0))) {
-      return fail("신청인원 또는 신청 운영시간을 입력하세요.");
-    }
-    Object.assign(details, { applicants, requestedHours });
-  }
-  if (kinds.includes("indicator")) {
-    const options = [...availableAchievements(program), ...operationAchievements(editingOperation ?? {})];
+  if (kinds.includes("indicator") || overall) {
+    const options = [...availableAchievements(program), ...operationAchievements(editingOperation ?? {})]
+      .filter(item => !overall || item.aggregation === "average");
     const used = new Set();
     details.achievements = [];
     for (const row of $("operationAchievementRows").children) {
@@ -861,8 +881,9 @@ $("operationForm").addEventListener("submit", event => {
       details.achievements.push({ ...indicator, value });
     }
   }
+  if (!label) label = overall ? "프로그램 전체 평균" : kinds.includes("indicator") ? "성과 기록" : "기존 운영 기록";
   const department = String(data.get("department") ?? "").trim();
-  const academic = program.lead === "학과주도";
+  const academic = program.lead === "학과주도" && !overall;
   const facultyMembers = academic ? [...$("operationFacultyRows").children].map(row => ({
     name: row.querySelector(".operation-faculty-name").value.trim(),
     type: row.querySelector(".operation-faculty-type").value
@@ -872,7 +893,7 @@ $("operationForm").addEventListener("submit", event => {
     return;
   }
   const previous = editingOperation;
-  const record = { id: previous?.id ?? crypto.randomUUID(), programId, kinds, date, label, ...details,
+  const record = { id: previous?.id ?? crypto.randomUUID(), programId, kinds: [...kinds, ...retained], date, label, ...details,
     ...(academic ? { department, facultyMembers } : {}) };
   if (saveOperations(records => {
     if (!previous) return [...records, record];

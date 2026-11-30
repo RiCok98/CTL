@@ -57,11 +57,10 @@
 <fieldset class="wide detail-section operation-kinds"><legend>기록 유형</legend>
 <div class="actions">
 <label><input type="checkbox" name="kind" value="expense" checked>지출</label>
-<label><input type="checkbox" name="kind" value="application">신청</label>
-<label><input type="checkbox" name="kind" value="session">운영실적</label>
 <label><input type="checkbox" name="kind" value="indicator">성과 달성값</label>
+<label><input type="checkbox" name="kind" value="programAverage">프로그램 전체 평균</label>
 </div>
-<p class="hint">필요한 항목을 함께 선택해 한 번에 저장할 수 있습니다.</p>
+<p class="hint">지출과 성과 달성값을 함께 저장할 수 있습니다. 구글폼 전체 평균은 ‘프로그램 전체 평균’으로 따로 기록합니다.</p>
 </fieldset>
 <label>날짜<input name="date" type="date" required></label>
 <label class="wide"><span id="operationLabel">지출 항목</span><input name="label" maxlength="100" required></label>
@@ -76,19 +75,15 @@
 <label>금액 (원)<input class="operation-expense-amount" type="number" min="1" max="999999999999" step="1" required></label>
 <button class="secondary danger operation-expense-remove" type="button">삭제</button>
 </div></template>
-<label id="operationApplicants" hidden>신청인원 (명)<input name="applicants" type="number" min="0" max="999999999" step="1" disabled></label>
-<label id="operationRequested" hidden>신청 운영시간 (시간)<input name="requestedHours" type="number" min="0" max="999999" step="any" disabled></label>
 <fieldset id="operationIndicatorField" class="wide detail-section" hidden disabled>
-<legend>성과 달성값</legend><div id="operationAchievementRows"></div>
+<legend id="achievementHeading">성과 달성값</legend><p class="hint" id="achievementHelp"></p><div id="operationAchievementRows"></div>
 <button class="secondary" id="operationAchievementAdd" type="button">＋ 달성값 추가</button>
 </fieldset>
 <template id="operationAchievementTemplate"><div class="teacher-row operation-expense-row">
 <label>성과지표<select class="achievement-indicator" required></select></label>
-<label>추가 달성값<input class="achievement-value" inputmode="decimal" required></label>
+<label>값<input class="achievement-value" inputmode="decimal" required></label>
 <button type="button" class="secondary danger operation-expense-remove">삭제</button>
 </div></template>
-<label id="operationPeople" hidden>이수인원 (연인원)<input name="people" type="number" min="0" max="999999999" step="1" disabled required></label>
-<label id="operationHours" hidden>이수·운영시간 (시간)<input name="hours" type="number" min="0" max="999999" step="any" disabled required></label>
 </div><p id="operationError" class="notice" role="alert"></p><button class="primary" type="submit">기록 저장</button>
 </form></dialog>
 <dialog id="sheetsDialog" aria-labelledby="sheetsTitle">
