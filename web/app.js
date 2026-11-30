@@ -599,12 +599,12 @@ function displayedOperationKinds(record) {
   return operationKinds(record).filter(kind => kind !== "application" && kind !== "session");
 }
 function operationCsvRows() {
-  const rows = [["사업연도", "파트", "프로그램", "날짜", "유형", "항목·회차", "지출액(원)", "성과지표", "단위", "추가 달성값", "학과명", "운영교수", "교원 유형", "지출 항목별 금액"]];
+  const rows = [["사업연도", "파트", "프로그램", "날짜", "유형", "지출액(원)", "성과지표", "단위", "추가 달성값", "학과명", "운영교수", "교원 유형", "지출 항목별 금액"]];
   for (const program of operatingPrograms()) {
     for (const record of programOperations(program.id).filter(record => displayedOperationKinds(record).length)) {
       const expense = hasOperation(record, "expense");
       rows.push([program.year, program.part, program.name, record.date, displayedOperationKinds(record).map(operationTypeLabel).join(" · "),
-        record.label, expense ? record.amount : "", operationAchievements(record).map(i => i.indicatorName).join(" / "),
+        expense ? record.amount : "", operationAchievements(record).map(i => i.indicatorName).join(" / "),
         operationAchievements(record).map(i => i.unit).join(" / "), operationAchievements(record).map(i => i.value).join(" / "),
         record.department ?? "", operationFaculty(record).map(member => member.name).join(" / "),
         operationFaculty(record).map(member => member.type ? teacherLabel(member.type) : "—").join(" / "),
@@ -691,22 +691,23 @@ function renderOperations() {
   const groups = Map.groupBy(records, operationGroupKey);
   $("operationRows").innerHTML = [...groups.values()].map(group => {
     const first = group[0];
-    const heading = hasOperation(first, "programAverage") ? `<tr class="operation-group"><th colspan="8">${esc(names.get(first.programId))} · 부서입력(만족도 및 사후검사)</th></tr>` : first.department ? `<tr class="operation-group"><th colspan="8">
+    const heading = hasOperation(first, "programAverage") ? `<tr class="operation-group"><th colspan="7">${esc(names.get(first.programId))} · 부서입력(만족도 및 사후검사)</th></tr>` : first.department ? `<tr class="operation-group"><th colspan="7">
       ${esc(names.get(first.programId))} · ${esc(first.department)}${operationFaculty(first).length ?
         " · " + operationFaculty(first).map(member => esc(member.name)).join(", ") : ""}
       <small>${group.length}건 · 집행 ${won(sum(group.filter(record => hasOperation(record, "expense")), "amount"))}</small>
       </th></tr>` : "";
     return heading + group.map(record => `
     <tr><td>${esc(names.get(record.programId))}</td><td>${esc(record.date)}</td><td>${displayedOperationKinds(record).map(operationTypeLabel).join(" · ")}</td>
-    <td>${esc(record.label)}${(record.expenseItems ?? []).map(item => "<br><small class=hint>" + esc(item.name) + " " + won(item.amount) + "</small>").join("")}</td><td>${[record.department, ...operationFaculty(record).map(member =>
-      member.name + (member.type ? " (" + teacherLabel(member.type) + ")" : ""))].filter(Boolean).map(esc).join("<br>") || "—"}</td><td>${hasOperation(record, "expense") ? won(record.amount) : "—"}</td>
+    <td>${[record.department, ...operationFaculty(record).map(member =>
+      member.name + (member.type ? " (" + teacherLabel(member.type) + ")" : ""))].filter(Boolean).map(esc).join("<br>") || "—"}</td><td>${hasOperation(record, "expense") ? won(record.amount) +
+      (record.expenseItems ?? []).map(item => "<br><small class=hint>" + esc(item.name) + " " + won(item.amount) + "</small>").join("") : "—"}</td>
     <td>${operationAchievements(record).map(i => esc(i.indicatorName) + " · " + number(i.value) + " " + esc(i.unit)).join("<br>") || "—"}</td>
     <td>${record.sheetUrl ? `<div class="actions">${record.sheetOperation && window.ctlSheetWritable && window.ctlSheetUpdateOperation ?
       `<button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>` : ""}
       <a href="${esc(record.sheetUrl)}" target="_blank" rel="noopener">시트에서 열기</a></div>` :
       `<div class="actions"><button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>
     <button class="edit danger" type="button" data-remove-operation="${esc(record.id)}">삭제</button></div>`}</td></tr>`).join("");
-  }).join("") || '<tr><td colspan="8">표시할 운영 기록이 없습니다.</td></tr>';
+  }).join("") || '<tr><td colspan="7">표시할 운영 기록이 없습니다.</td></tr>';
 }
 function operationGroupKey(record) {
   if (hasOperation(record, "programAverage")) return "program-average:" + record.programId;
@@ -740,7 +741,7 @@ function openOperationEntry(record) {
       ? (record.sheetOperation.department ? input.value !== "programAverage" : input.value === "programAverage")
       : input.value !== "programAverage" && !!record && hasOperation(record, "programAverage");
   if (record) {
-    for (const field of ["date", "label", "department"]) {
+    for (const field of ["date", "department"]) {
       form.elements[field].value = record[field] ?? "";
     }
     for (const input of form.querySelectorAll('[name="kind"]')) input.checked = hasOperation(record, input.value);
@@ -841,9 +842,6 @@ function setOperationFields() {
   const kinds = operationTypesSelected();
   const overall = kinds.includes("programAverage");
   const needsAchievement = kinds.includes("indicator") || overall;
-  $("operationLabel").textContent = overall ? "검사·설문 메모 (선택)" :
-    kinds.includes("indicator") ? "항목·회차 (선택)" : "지출 메모 (선택)";
-  $("operationForm").elements.label.required = false;
   $("operationAmount").hidden = $("operationAmount").disabled = !kinds.includes("expense");
   $("operationIndicatorField").hidden = $("operationIndicatorField").disabled = !needsAchievement;
   $("achievementHeading").textContent = "성과 달성값";
@@ -890,7 +888,7 @@ $("operationForm").addEventListener("submit", async event => {
   const data = new FormData(event.currentTarget);
   const kinds = data.getAll("kind");
   const date = String(data.get("date") ?? "");
-  let label = String(data.get("label") ?? "").trim();
+  let label = editingOperation?.label ?? "";
   const details = {};
   const fail = message => { $("operationError").textContent = message; };
   const old = editingOperation;
@@ -978,8 +976,7 @@ $("operationRows").addEventListener("click", event => {
           ...(options.find(option => option.indicatorName === item.indicatorName) ??
             { indicatorId: "sheet:" + item.indicatorName })
         }));
-        const original = record.sheetOperation.original;
-        openOperationEntry({ ...record, achievements, label: original[record.sheetOperation.department ? 4 : 7] ?? "" });
+        openOperationEntry({ ...record, achievements });
       }
       return;
     }
