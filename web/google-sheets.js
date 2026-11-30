@@ -9,6 +9,7 @@
   const quoteTab = name => "'" + name.replaceAll("'", "''") + "'";
   let bookId, token, active;
   let records = [];
+  let writeSheetIds = new Map();
   let busy = false;
   let loading = false;
   let gis;
@@ -127,7 +128,7 @@
           unit: String(r[20] ?? ""), priorActual: r[21] === "" || r[21] === undefined ? null : Number(r[21]),
           target: Number(r[22]) || 0, actual: Number(r[23]) || 0,
           ...updatedPrimary, extraIndicators,
-          room, parent, row
+          code: String(r[24] ?? "").trim(), room, parent, row
         }];
       });
     });
@@ -176,6 +177,11 @@
       const partsMetadata = new Map(metadata.sheets.map(sheet => [sheet.properties.sheetId, sheet.data]));
       tabs.sheets.forEach(sheet => { sheet.data = partsMetadata.get(sheet.properties.sheetId); });
       records = parseRows(tabs, values, indicatorRows);
+      const templateHeaders = values.valueRanges.every(range => range.values?.[0]?.[24] === "프로그램코드");
+      const sheetIds = new Map(tabs.sheets.map(({properties}) => [properties.title, properties.sheetId]));
+      window.ctlSheetWritable = templateHeaders &&
+        [indicatorTab, "지출·실적", "부서입력"].every(name => sheetIds.has(name));
+      writeSheetIds = sheetIds;
       window.ctlSheetActive = true;
       programs = records;
       storageError = "";
@@ -267,6 +273,90 @@
     const result = await googleApi(path);
     if (active === record) displayExpenses(result.values);
   }
+
+  const cells = values => ({ values: values.map(value => value == null ? {} : {
+    userEnteredValue: typeof value === "number" ? { numberValue: value } : { stringValue: value }
+  }) });
+  const append = (tab, rows) => ({ appendCells: {
+    sheetId: writeSheetIds.get(tab), rows: rows.map(cells), fields: "userEnteredValue"
+  } });
+  const metricRows = (code, program) => indicatorsFor(program).filter(item => item.indicator).map(item => [
+    code, item.indicator, item.unit, indicatorAggregation(item) === "average" ? "평균" : "합계", item.target,
+    null, item.indicatorNote ?? ""
+  ]);
+  async function write(requests) {
+    await googleApi(":batchUpdate", {}, { requests }, "POST");
+    try {
+      await refresh();
+    } catch {
+      message("sheetsStatus", "저장했습니다. 최신 기록을 다시 불러오세요.");
+    }
+  }
+
+  window.ctlSheetSaveProgram = async program => {
+    const tab = tabNames[labels.indexOf(program.part)];
+    const sheetId = writeSheetIds.get(tab);
+    if (records.some(item => item.parent.title === tab && item.row >= 503)) {
+      throw new Error("파트 탭의 등록 범위가 가득 찼습니다.");
+    }
+    const code = crypto.randomUUID();
+    const row = [program.year, program.name, program.fund, program.lead, program.org, program.owner,
+      completionStatus(program) === "done" ? "완료 (O)" : completionStatus(program) === "pending" ? "미완료 (X)" : "운영중",
+      program.budget];
+    const update = (columnIndex, values) => ({ updateCells: {
+      start: { sheetId, rowIndex: 4, columnIndex }, rows: [cells(values)], fields: "userEnteredValue"
+    } });
+    const requests = [{ insertDimension: {
+      range: { sheetId, dimension: "ROWS", startIndex: 4, endIndex: 5 }, inheritFromBefore: false
+    } }, { copyPaste: {
+      source: { sheetId, startRowIndex: 5, endRowIndex: 6, startColumnIndex: 8, endColumnIndex: 12 },
+      destination: { sheetId, startRowIndex: 4, endRowIndex: 5, startColumnIndex: 8, endColumnIndex: 12 },
+      pasteType: "PASTE_FORMULA"
+    } }, update(0, row), update(16, [program.teachers.map(member => [member.name, member.type, member.affiliation].filter(Boolean).join(" / ")).join("\n")]), update(24, [code])];
+    const metrics = metricRows(code, program);
+    if (metrics.length) {
+      const sheetId = writeSheetIds.get(indicatorTab);
+      const range = (startRowIndex, endRowIndex) => ({
+        sheetId, startRowIndex, endRowIndex, startColumnIndex: 5, endColumnIndex: 6
+      });
+      requests.push({ insertDimension: {
+        range: { sheetId, dimension: "ROWS", startIndex: 1, endIndex: 1 + metrics.length },
+        inheritFromBefore: false
+      } }, { copyPaste: {
+        source: range(1 + metrics.length, 2 + metrics.length),
+        destination: range(1, 1 + metrics.length), pasteType: "PASTE_FORMULA"
+      } });
+      const rowIndex = 1;
+      for (const [offset, metric] of metrics.entries()) {
+        for (const [columnIndex, values] of [[0, metric.slice(0, 5)], [6, [metric[6]]]]) {
+          requests.push({ updateCells: { start: { sheetId: writeSheetIds.get(indicatorTab),
+            rowIndex: rowIndex + offset, columnIndex }, rows: [cells(values)], fields: "userEnteredValue" } });
+        }
+      }
+    }
+    await write(requests);
+  };
+  window.ctlSheetSaveOperation = async (program, record) => {
+    if (!program.code) throw new Error("파트 탭 Y열에 프로그램코드를 입력하고 최신 기록을 다시 불러오세요.");
+    const achievements = operationAchievements(record);
+    const date = record.date;
+    if (hasOperation(record, "programAverage")) {
+      const result = await googleApi("/values/" + encodeURIComponent(quoteTab("부서입력") + "!B2:C5000"));
+      if ((result.values ?? []).some(([code, indicator]) =>
+        String(code) === program.code && achievements.some(item => item.indicatorName === indicator))) {
+        throw new Error("이미 등록한 전체 평균은 구글 시트 부서입력 탭에서 수정하세요.");
+      }
+      await write([append("부서입력", achievements.map(item =>
+        [date, program.code, item.indicatorName, item.value, record.label]))]);
+      return;
+    }
+    const faculty = operationFaculty(record).map(member => member.name + " (" + teacherLabel(member.type) + ")").join(", ");
+    const expenses = (record.expenseItems ?? []).map(item =>
+      [date, program.code, record.department, item.name, item.amount, null, null, [record.label, faculty].filter(Boolean).join(" · ")]);
+    const metrics = achievements.map(item =>
+      [date, program.code, record.department, null, null, item.indicatorName, item.value, [record.label, faculty].filter(Boolean).join(" · ")]);
+    await write([append("지출·실적", [...expenses, ...metrics])]);
+  };
 
   window.ctlSheetProgram = id => {
     if (!window.ctlSheetActive) return false;
