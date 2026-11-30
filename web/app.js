@@ -35,8 +35,17 @@ function operationAchievements(record) {
 }
 const hasOperation = (record, kind) => operationKinds(record).includes(kind);
 function indicatorAggregation(indicator) {
-  return /만족|역량|점수|의사소통|자기주도|학업\s*성취|학업성취/i.test(indicator.indicator ?? "") ||
-    /^(점|점수|score)$/i.test((indicator.unit ?? "").trim()) ? "average" : "sum";
+  const unit = String(indicator.unit ?? "").normalize("NFKC").trim();
+  if (unit) return /^(명|인|인원|연인원|시간|분|초|h|hr|hrs|hour|hours|min|minutes?)$/i.test(unit)
+    ? "sum" : "average";
+  return /인원|참여자수|이수자수|시간/.test(indicator.indicator ?? "") &&
+    !/율|률|평균|비율|만족|점수/.test(indicator.indicator ?? "") ? "sum" : "average";
+}
+function aggregateIndicator(indicator, values, overall) {
+  if (overall != null) return overall;
+  if (!values.length) return indicator.actual ?? 0;
+  const total = values.reduce((sum, value) => sum + value, 0);
+  return indicatorAggregation(indicator) === "sum" ? total : total / values.length;
 }
 function programTotals(program) {
   const records = programOperations(program.id);
@@ -44,17 +53,15 @@ function programTotals(program) {
   const addRecordValue = (base, field) => records.some(record => record[field] != null)
     ? (base ?? 0) + records.reduce((total, record) => total + (record[field] ?? 0), 0) : base;
   const achieved = (indicator, id) => {
-    const average = indicatorAggregation(indicator) === "average";
     const entries = records.flatMap(record => operationAchievements(record)
       .filter(item => item.indicatorId === id)
       .map(item => ({ value: item.value, date: record.date, overall: hasOperation(record, "programAverage") })));
     const overall = entries.reduce((latest, entry) =>
       entry.overall && (!latest || entry.date >= latest.date) ? entry : latest, null);
-    if (average && overall) return overall.value;
     const values = entries.filter(entry => !entry.overall).map(entry => entry.value);
-    if (!values.length) return indicator.actual ?? 0;
-    const total = values.reduce((n, value) => n + value, 0);
-    return average ? total / values.length : (indicator.actual ?? 0) + total;
+    const result = aggregateIndicator(indicator, values, overall?.value);
+    return !overall && values.length && indicatorAggregation(indicator) === "sum"
+      ? (indicator.actual ?? 0) + result : result;
   };
   return {
     ...program,
@@ -751,8 +758,7 @@ const operationTypesSelected = () => [...$("operationForm").querySelectorAll('[n
 function addAchievementRow(previous = {}) {
   const row = $("operationAchievementTemplate").content.firstElementChild.cloneNode(true);
   const program = programs.find(item => item.id === $("operationEntryProgram").value);
-  const overall = operationTypesSelected().includes("programAverage");
-  const options = availableAchievements(program).filter(item => !overall || item.aggregation === "average");
+  const options = availableAchievements(program);
   if (previous.indicatorId && !options.some(item => item.indicatorId === previous.indicatorId)) options.push(previous);
   const select = row.querySelector(".achievement-indicator");
   select.replaceChildren(new Option("지표 선택", ""), ...options.map(item =>
@@ -837,10 +843,10 @@ function setOperationFields() {
   $("operationForm").elements.label.required = false;
   $("operationAmount").hidden = $("operationAmount").disabled = !kinds.includes("expense");
   $("operationIndicatorField").hidden = $("operationIndicatorField").disabled = !needsAchievement;
-  $("achievementHeading").textContent = overall ? "구글폼 등에서 집계한 전체 평균" : "성과 달성값";
+  $("achievementHeading").textContent = "성과 달성값";
   $("achievementHelp").textContent = overall ?
-    "학과 구분 없이 지표별 전체 평균을 입력하세요. 프로그램 현황에는 가장 최근 날짜의 전체 평균을 표시합니다." :
-    "참여인원·참여시간은 합산하고, 만족도·역량검사 등 점수는 기록된 값의 평균으로 표시합니다.";
+    "학과 구분 없이 지표별로 집계한 전체 값을 입력하세요. 가장 최근 전체 값이 표시됩니다." :
+    "인원·시간은 합산하고, 인증률·참여율·점수 등 다른 지표는 기록된 값의 평균을 표시합니다.";
 
 }
 function saveOperations(change) {
@@ -902,8 +908,7 @@ $("operationForm").addEventListener("submit", async event => {
     if (!label) label = expenseItems[0].name + (expenseItems.length > 1 ? " 외 " + (expenseItems.length - 1) + "건" : "");
   }
   if (kinds.includes("indicator") || overall) {
-    const options = [...availableAchievements(program), ...operationAchievements(editingOperation ?? {})]
-      .filter(item => !overall || item.aggregation === "average");
+    const options = [...availableAchievements(program), ...operationAchievements(editingOperation ?? {})];
     const used = new Set();
     details.achievements = [];
     for (const row of $("operationAchievementRows").children) {
