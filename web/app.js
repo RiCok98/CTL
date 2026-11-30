@@ -680,6 +680,48 @@ function departmentBudgetRows(program, allocations, records) {
   }
   return [...departments.values()].sort((a, b) => a.name.localeCompare(b.name, "ko"));
 }
+function openDepartmentBudget(program, name = "", amount = null) {
+  const dialog = document.createElement("dialog");
+  dialog.setAttribute("aria-label", "학과별 배정액");
+  dialog.innerHTML = `<form><div class="row"><h2>학과별 배정액</h2>
+    <button class="secondary" type="button" aria-label="닫기">✕</button></div>
+    <p class="hint"></p><div class="fields">
+    <label>학과명<input name="department" required maxlength="100"></label>
+    <label>배정액 (원)<input name="amount" type="number" min="0" step="1" required></label></div>
+    <p class="notice" role="alert"></p><button class="primary" type="submit">저장</button></form>`;
+  const form = dialog.querySelector("form");
+  const submit = form.querySelector('[type="submit"]');
+  form.querySelector(".hint").textContent = program.name;
+  form.elements.department.value = name;
+  form.elements.department.readOnly = !!name;
+  form.elements.amount.value = amount ?? "";
+  form.querySelector('[type="button"]').onclick = () => { if (!submit.disabled) dialog.close(); };
+  dialog.addEventListener("close", () => dialog.remove());
+  dialog.addEventListener("cancel", event => { if (submit.disabled) event.preventDefault(); });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const department = form.elements.department.value.trim();
+    const allocated = form.elements.amount.valueAsNumber;
+    const error = form.querySelector('[role="alert"]');
+    if (!department || !Number.isSafeInteger(allocated) || allocated < 0) {
+      error.textContent = "학과명과 원 단위 배정액을 확인하세요.";
+      return;
+    }
+    submit.disabled = true;
+    try {
+      await window.ctlSheetSaveAllocation(program, department, allocated);
+      dialog.close();
+      $("operationNotice").textContent = "학과별 배정액을 구글 시트에 저장했습니다.";
+    } catch (failure) {
+      error.textContent = failure.message;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+}
 function renderDepartmentBudgets(programs, records) {
   let section = $("departmentBudgets");
   if (!section) {
@@ -688,21 +730,33 @@ function renderDepartmentBudgets(programs, records) {
     section.style.marginTop = "22px";
     $("operationSummary").closest(".tablewrap").after(section);
   }
+  section.onclick = event => {
+    const button = event.target.closest("[data-allocation-program]");
+    if (!button) return;
+    const program = programs.find(item => item.id === button.dataset.allocationProgram);
+    if (program) openDepartmentBudget(program, button.dataset.allocationName,
+      button.dataset.allocationAmount === "" ? null : Number(button.dataset.allocationAmount));
+  };
   const academic = programs.filter(program => program.lead === "학과주도");
   section.hidden = !academic.length;
   const allocations = window.ctlSheetActive ? window.ctlSheetAllocations ?? [] : [];
   section.innerHTML = academic.length ? "<h2>학과별 예산 배분</h2>" + academic.map(program => {
     const rows = departmentBudgetRows(program, allocations, records);
+    const editable = !!(program.code && window.ctlSheetWritable && window.ctlSheetSaveAllocation);
+    const edit = (name, amount, label) => editable ? `<button class="secondary" type="button"
+      data-allocation-program="${esc(program.id)}" data-allocation-name="${esc(name)}"
+      data-allocation-amount="${amount ?? ""}">${label}</button>` : "";
     const assigned = rows.reduce((total, item) => total + (item.allocated ?? 0), 0);
     const remaining = program.budget - assigned;
     return `<section style="margin-top:12px"><div class="row"><strong>${esc(program.name)}</strong>
-      <span class="hint">전체 예산 ${won(program.budget)} · 배정 합계 ${won(assigned)} · ${remaining < 0
+      ${edit("", null, "＋ 학과 배정 추가")}<span class="hint">전체 예산 ${won(program.budget)} · 배정 합계 ${won(assigned)} · ${remaining < 0
         ? "초과 배정 " + won(-remaining) : "미배분 " + won(remaining)}</span></div>
-      <div class="tablewrap"><table><thead><tr><th>학과</th><th>배정액</th><th>누적 집행액</th><th>배정 잔액</th><th>집행률</th></tr></thead>
+      <div class="tablewrap"><table><thead><tr><th>학과</th><th>배정액</th><th>누적 집행액</th><th>배정 잔액</th><th>집행률</th>${editable ? "<th>관리</th>" : ""}</tr></thead>
       <tbody>${rows.map(item => `<tr><td>${esc(item.name)}</td><td>${item.allocated == null ? "미배정" : won(item.allocated)}</td>
       <td>${won(item.spent)}</td><td>${item.allocated == null ? "—" : won(item.allocated - item.spent)}</td>
-      <td>${item.allocated ? pct(item.spent, item.allocated) : "—"}</td></tr>`).join("") ||
-      '<tr><td colspan="5">학과별 예산 배분 또는 지출 기록이 없습니다.</td></tr>'}</tbody></table></div></section>`;
+      <td>${item.allocated ? pct(item.spent, item.allocated) : "—"}</td>
+      ${editable ? "<td>" + edit(item.name, item.allocated, item.allocated == null ? "배정 입력" : "수정") + "</td>" : ""}</tr>`).join("") ||
+      `<tr><td colspan="${editable ? 6 : 5}">학과별 예산 배분 또는 지출 기록이 없습니다.</td></tr>`}</tbody></table></div></section>`;
   }).join("") : "";
 }
 function renderOperations() {
