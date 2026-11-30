@@ -741,6 +741,7 @@ function openOperationEntry(record) {
       ? (record.sheetOperation.department ? input.value !== "programAverage" : input.value === "programAverage")
       : input.value !== "programAverage" && !!record && hasOperation(record, "programAverage");
   if (record) {
+    if (form.elements.memo) form.elements.memo.value = record.label ?? "";
     for (const field of ["date", "department"]) {
       form.elements[field].value = record[field] ?? "";
     }
@@ -888,7 +889,7 @@ $("operationForm").addEventListener("submit", async event => {
   const data = new FormData(event.currentTarget);
   const kinds = data.getAll("kind");
   const date = String(data.get("date") ?? "");
-  let label = editingOperation?.label ?? "";
+  const label = String(data.get("memo") ?? editingOperation?.label ?? "").trim();
   const details = {};
   const fail = message => { $("operationError").textContent = message; };
   const old = editingOperation;
@@ -906,7 +907,6 @@ $("operationForm").addEventListener("submit", async event => {
     if (!expenseItems.length || expenseItems.some(item => !item.name || !Number.isSafeInteger(item.amount) || item.amount <= 0) ||
         !Number.isSafeInteger(amount)) return fail("지출 항목별 이름과 원 단위 금액을 확인하세요.");
     Object.assign(details, { amount, expenseItems });
-    if (!label) label = expenseItems[0].name + (expenseItems.length > 1 ? " 외 " + (expenseItems.length - 1) + "건" : "");
   }
   if (kinds.includes("indicator") || overall) {
     const options = [...availableAchievements(program), ...operationAchievements(editingOperation ?? {})];
@@ -922,7 +922,6 @@ $("operationForm").addEventListener("submit", async event => {
       details.achievements.push({ ...indicator, value });
     }
   }
-  if (!label) label = overall ? "부서입력(만족도 및 사후검사)" : kinds.includes("indicator") ? "성과 기록" : "기존 운영 기록";
   const department = String(data.get("department") ?? "").trim();
   const academic = program.lead === "학과주도" && !overall;
   const facultyMembers = academic ? [...$("operationFacultyRows").children].map(row => ({
