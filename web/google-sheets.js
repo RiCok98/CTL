@@ -12,7 +12,7 @@
   let writeSheetIds = new Map();
   let activityColumnCount = 0;
   const activityTab = "지출·실적";
-  const activityHeaders = ["운영교원", "기록 ID"];
+  const activityHeaders = ["운영교원 이름", "기록 ID", "교원 유형"];
   let busy = false;
   let loading = false;
   let gis;
@@ -103,13 +103,16 @@
       [JSON.stringify([member.name, member.type]), member])).values()] };
   }
 
-  function readFacultyColumn(value) {
+  function readFacultyColumn(value, types) {
     if (!value) return [];
-    return String(value).split(/[,\n]/).flatMap(entry => {
+    const roles = String(types ?? "").split(/[,\n]/).map(role =>
+      role.trim().replace(/^전담전임교원\s*[–—-]\s*/, ""));
+    return String(value).split(/[,\n]/).flatMap((entry, index) => {
       const name = entry.trim();
       if (!name) return [];
-      const parsed = readOperationFaculty(name);
-      return parsed.facultyMembers.length ? parsed.facultyMembers : [{ name, type: "" }];
+      const parsed = readOperationFaculty(name).facultyMembers;
+      const member = parsed[0] ?? { name, type: "" };
+      return [{ ...member, type: roles[index] || member.type }];
     });
   }
 
@@ -119,7 +122,7 @@
       const [date, rawCode] = row;
       const program = byCode.get(String(rawCode ?? "").trim());
       if (!program) return [];
-      const [, , third, fourth, fifth, sixth, seventh, memo, faculty, groupId] = row;
+      const [, , third, fourth, fifth, sixth, seventh, memo, faculty, groupId, types] = row;
       const amount = department ? null : fifth;
       const indicatorName = String((department ? third : sixth) ?? "").trim();
       const value = department ? fourth : seventh;
@@ -137,7 +140,7 @@
           ...(expense ? ["expense"] : []), ...(achievement ? ["indicator"] : [])
         ],
         ...(department ? { label: String(fifth ?? "") } : groupId || faculty
-          ? { label: String(memo ?? ""), facultyMembers: readFacultyColumn(faculty) }
+          ? { label: String(memo ?? ""), facultyMembers: readFacultyColumn(faculty, types) }
           : readOperationFaculty(memo)),
         department: department ? "" : String(third ?? ""),
         amount: expense ? amount : 0,
@@ -150,8 +153,8 @@
     });
     const grouped = [];
     const keyFor = record => {
-      const [, , , , , , , memo, faculty, groupId] = record.sheetOperation.original;
-      if (groupId) return JSON.stringify([record.programId, record.date, record.department, groupId, memo, faculty]);
+      const [, , , , , , , memo, faculty, groupId, types] = record.sheetOperation.original;
+      if (groupId) return JSON.stringify([record.programId, record.date, record.department, groupId, memo, faculty, types]);
       return memo ? JSON.stringify([record.programId, record.date, record.department, memo]) : null;
     };
     for (const record of entries(activityRows, "지출·실적", false)) {
@@ -281,7 +284,7 @@
       const indicatorRowCount = indicatorSheet?.gridProperties.rowCount ?? 0;
       const readIndicators = indicatorRowCount >= 2 && indicatorSheet.gridProperties.columnCount >= 7;
       if (readIndicators) rangeQuery.append("ranges", quoteTab(indicatorTab) + "!A2:G" + indicatorRowCount);
-      const activityRanges = [[activityTab, 10, 7], ["부서입력", 5, 4]].map(([name, end, columns]) => {
+      const activityRanges = [[activityTab, 11, 7], ["부서입력", 5, 4]].map(([name, end, columns]) => {
         const grid = tabs.sheets.find(sheet => sheet.properties.title === name)?.properties.gridProperties;
         if (!grid || grid.rowCount < 2 || grid.columnCount < columns) return false;
         rangeQuery.append("ranges", quoteTab(name) + "!A2:" + String.fromCharCode(64 + Math.min(end, grid.columnCount)) + Math.min(5000, grid.rowCount));
@@ -528,26 +531,30 @@
   async function activityColumnRequests() {
     const sheetId = writeSheetIds.get(activityTab);
     const requests = [];
-    if (activityColumnCount < 10) requests.push({ appendDimension: {
-      sheetId, dimension: "COLUMNS", length: 10 - activityColumnCount
+    if (activityColumnCount < 11) requests.push({ appendDimension: {
+      sheetId, dimension: "COLUMNS", length: 11 - activityColumnCount
     } });
     if (activityColumnCount >= 9) {
-      const last = activityColumnCount >= 10 ? "J" : "I";
+      const last = String.fromCharCode(64 + Math.min(activityColumnCount, 11));
       const range = encodeURIComponent(quoteTab(activityTab) + "!I1:" + last);
       const result = await googleApi("/values/" + range);
       for (const [index, header] of activityHeaders.entries()) {
         const current = result.values?.[0]?.[index];
-        if ((current && current !== header) ||
+        if ((current && current !== header && !(index === 0 && current === "운영교원")) ||
             (!current && (result.values ?? []).slice(1).some(row => row[index] != null && row[index] !== ""))) {
-          throw new Error("지출·실적 시트의 I/J열에 기존 데이터가 있습니다. 열 제목과 내용을 확인하세요.");
+          throw new Error("지출·실적 시트의 I~K열에 기존 데이터가 있습니다. 열 제목과 내용을 확인하세요.");
         }
       }
     }
     requests.push(updateRow(sheetId, 0, 8, activityHeaders));
     return requests;
   }
-  const facultyText = record => operationFaculty(record)
-    .map(member => member.name + " (" + teacherLabel(member.type) + ")").join(", ");
+  function activitySuffix(record, groupId) {
+    const faculty = operationFaculty(record);
+    return [record.label,
+      faculty.map(member => member.name).join(", "), groupId,
+      faculty.map(member => member.type ? teacherLabel(member.type) : "").join(", ")];
+  }
 
   window.ctlSheetSaveOperation = async (program, record) => {
     if (!program.code) throw new Error("파트 탭 Y열에 프로그램코드를 입력하고 최신 기록을 다시 불러오세요.");
@@ -563,7 +570,7 @@
         [date, program.code, item.indicatorName, item.value, record.label]))]);
       return;
     }
-    const suffix = [record.label, facultyText(record), record.id];
+    const suffix = activitySuffix(record, record.id);
     const expenses = (record.expenseItems ?? []).map(item =>
       [date, program.code, record.department, item.name, item.amount, null, null, ...suffix]);
     const metrics = achievements.map(item =>
@@ -575,12 +582,12 @@
     const { tab, rowIndex, original, linkedRows = [], department: overall } = record.sheetOperation;
     const originals = [original, ...linkedRows];
     const row = rowIndex + 1;
-    const end = overall ? "E" : String.fromCharCode(64 + Math.min(activityColumnCount, 10));
+    const end = overall ? "E" : String.fromCharCode(64 + Math.min(activityColumnCount, 11));
     const range = encodeURIComponent(quoteTab(tab) + "!A" + row + ":" + end + (row + linkedRows.length));
     const result = await googleApi("/values/" + range, { valueRenderOption: "UNFORMATTED_VALUE" });
     if (originals.some((saved, offset) => {
       const current = result.values?.[offset] ?? [];
-      return Array.from({ length: overall ? 5 : 10 }, (_, index) =>
+      return Array.from({ length: overall ? 5 : 11 }, (_, index) =>
         (current[index] ?? "") !== (saved[index] ?? "")).some(Boolean);
     })) {
       throw new Error("시트의 해당 행이 변경됐습니다. 최신 기록을 불러온 뒤 다시 수정하세요.");
@@ -592,7 +599,7 @@
     const [expense, ...additionalExpenses] = draft.expenseItems ?? [];
     const department = draft.department ?? record.department;
     const memo = draft.label;
-    const suffix = [memo, facultyText(draft), original[9] || crypto.randomUUID()];
+    const suffix = activitySuffix(draft, original[9] || crypto.randomUUID());
     const sheetId = writeSheetIds.get(tab);
     if (overall) {
       const existing = await googleApi("/values/" + encodeURIComponent(quoteTab(tab) + "!B2:C5000"));
@@ -613,7 +620,7 @@
         : [date, original[1], department, null, null, item.name, item.value, ...suffix]);
     }
     const requests = originals.flatMap((saved, offset) =>
-      Array.from({length: overall ? 5 : 10}, (_, column) => {
+      Array.from({length: overall ? 5 : 11}, (_, column) => {
         const value = updated[offset]?.[column];
         return (saved[column] ?? "") === (value ?? "") ? null :
           updateRow(sheetId, rowIndex + offset, column, [value]);
