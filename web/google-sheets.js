@@ -448,7 +448,7 @@
       completionStatus(program) === "done" ? "완료 (O)" : completionStatus(program) === "pending" ? "미완료 (X)" : "운영중",
       program.budget];
 
-  window.ctlSheetSaveAllocation = async (program, department, amount) => {
+  async function allocationRequests(program, department, amount) {
     const tab = "학과별 예산 배분";
     let sheetId = writeSheetIds.get(tab);
     const requests = [];
@@ -490,8 +490,10 @@
         start: { sheetId, rowIndex, columnIndex: 0 }, rows: [newRow], fields: "userEnteredValue,userEnteredFormat.numberFormat"
       } });
     }
-    await write(requests);
-  };
+    return requests;
+  }
+  window.ctlSheetSaveAllocation = async (program, department, amount) =>
+    write(await allocationRequests(program, department, amount));
 
   function insertMetrics(requests, metrics) {
     if (!metrics.length) return;
@@ -605,7 +607,7 @@
       faculty.map(member => member.type ? teacherLabel(member.type) : "").join(", ")];
   }
 
-  window.ctlSheetSaveOperation = async (program, record) => {
+  window.ctlSheetSaveOperation = async (program, record, allocation = null) => {
     if (!program.code) throw new Error("파트 탭 Y열에 프로그램코드를 입력하고 최신 기록을 다시 불러오세요.");
     const achievements = operationAchievements(record);
     const date = record.date;
@@ -624,10 +626,11 @@
       [date, program.code, record.department, item.name, item.amount, null, null, ...suffix]);
     const metrics = achievements.map(item =>
       [date, program.code, record.department, null, null, item.indicatorName, item.value, ...suffix]);
-    await write([...await activityColumnRequests(), append(activityTab, [...expenses, ...metrics])]);
+    const budget = allocation == null ? [] : await allocationRequests(program, record.department, allocation);
+    await write([...budget, ...await activityColumnRequests(), append(activityTab, [...expenses, ...metrics])]);
   };
 
-  window.ctlSheetUpdateOperation = async (record, draft) => {
+  window.ctlSheetUpdateOperation = async (record, draft, allocation = null) => {
     const { tab, rowIndex, original, linkedRows = [], department: overall } = record.sheetOperation;
     const originals = [original, ...linkedRows];
     const row = rowIndex + 1;
@@ -685,7 +688,10 @@
     } else if (extraRows.length) {
       requests.push(append(tab, extraRows));
     }
-    if (requests.length) await write(overall ? requests : [...await activityColumnRequests(), ...requests]);
+    const budget = overall || allocation == null ? [] : await allocationRequests({ code: original[1] }, department, allocation);
+    if (requests.length || budget.length) {
+      await write(overall ? requests : [...budget, ...await activityColumnRequests(), ...requests]);
+    }
   };
 
   window.ctlSheetProgram = id => {
