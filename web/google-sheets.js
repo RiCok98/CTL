@@ -495,75 +495,7 @@
     await write([append("지출·실적", [...expenses, ...metrics])]);
   };
 
-  const operationEditor = document.createElement("dialog");
-  operationEditor.setAttribute("aria-labelledby", "sheetOperationEditTitle");
-  operationEditor.innerHTML = `
-    <form>
-      <div class="row"><h2 id="sheetOperationEditTitle">지출·실적 수정</h2>
-        <button class="secondary" type="button" aria-label="닫기">✕</button></div>
-      <div class="fields">
-        <label>날짜<input name="date" type="date" required></label>
-        <label>학과명<input name="department" maxlength="100"></label>
-        <label>지출 항목<input name="item" maxlength="100"></label>
-        <label>금액 (원)<input name="amount" type="number" min="0" step="1"></label>
-        <label class="wide">메모<textarea name="memo" rows="2"></textarea></label>
-      </div>
-      <fieldset class="detail-section">
-        <legend>성과 내역</legend>
-        <div data-achievements></div>
-        <button class="secondary" type="button" data-add-achievement>＋ 성과지표 추가</button>
-      </fieldset>
-      <p class="notice" role="alert"></p>
-      <button class="primary" type="submit">저장</button>
-    </form>`;
-  document.body.append(operationEditor);
-  const editForm = operationEditor.querySelector("form");
-  const editSubmit = editForm.querySelector('[type="submit"]');
-  const editError = editForm.querySelector('[role="alert"]');
-  const achievementRows = editForm.querySelector("[data-achievements]");
-  let operationToEdit;
-  let editIndicators = [];
-  function addEditAchievement(achievement = {}) {
-    const row = byId("operationAchievementTemplate").content.firstElementChild.cloneNode(true);
-    const select = row.querySelector("select");
-    const options = [...editIndicators];
-    if (achievement.indicatorName && !options.some(item => item.indicator === achievement.indicatorName)) {
-      options.push({ indicator: achievement.indicatorName, unit: achievement.unit });
-    }
-    select.replaceChildren(new Option("성과지표 선택", ""), ...options.map(item =>
-      new Option(item.indicator + (item.unit ? " (" + item.unit + ")" : ""), item.indicator)));
-    select.value = achievement.indicatorName ?? "";
-    row.querySelector("input").value = achievement.value ?? "";
-    row.querySelector("button").onclick = () => row.remove();
-    achievementRows.append(row);
-    return select;
-  }
-  editForm.querySelector("[data-add-achievement]").onclick = () => addEditAchievement().focus();
-  editForm.querySelector('[aria-label="닫기"]').onclick = () => {
-    if (!editSubmit.disabled) operationEditor.close();
-  };
-  operationEditor.addEventListener("cancel", event => {
-    if (editSubmit.disabled) event.preventDefault();
-  });
-  window.ctlSheetEditOperation = id => {
-    const record = window.ctlSheetOperationRecords?.find(item => item.id === id);
-    const program = records.find(item => item.id === record?.programId);
-    if (!window.ctlSheetActive || !record?.sheetOperation || !program) return;
-    operationToEdit = record;
-    const { original, department: overall } = record.sheetOperation;
-    const [, , department, item, amount, , , memo] = original;
-    editIndicators = indicatorsFor(program).filter(item => item.indicator);
-    Object.entries({ date: record.date, department: overall ? "" : department, item: overall ? "" : item,
-      amount: overall ? "" : amount, memo: overall ? amount : memo }).forEach(([field, value]) => {
-      editForm.elements.namedItem(field).value = value ?? "";
-    });
-    for (const field of ["department", "item", "amount"]) editForm.elements.namedItem(field).closest("label").hidden = overall;
-    achievementRows.replaceChildren();
-    for (const achievement of record.achievements) addEditAchievement(achievement);
-    editError.textContent = "";
-    operationEditor.showModal();
-  };
-  async function updateSheetOperation(record, values, achievements) {
+  window.ctlSheetUpdateOperation = async (record, draft) => {
     const { tab, rowIndex, original, department: overall } = record.sheetOperation;
     const row = rowIndex + 1;
     const end = overall ? "E" : "H";
@@ -575,8 +507,13 @@
       throw new Error("시트의 해당 행이 변경됐습니다. 최신 기록을 불러온 뒤 다시 수정하세요.");
     }
     const date = typeof original[0] === "number"
-      ? Date.parse(values.date + "T00:00:00Z") / 86400000 + 25569 : values.date;
+      ? Date.parse(draft.date + "T00:00:00Z") / 86400000 + 25569 : draft.date;
+    const achievements = operationAchievements(draft).map(item => ({name: item.indicatorName, value: item.value}));
     const [first, ...additional] = achievements;
+    const [expense, ...additionalExpenses] = draft.expenseItems ?? [];
+    const department = draft.department ?? record.department;
+    const faculty = operationFaculty(draft).map(member => member.name + " (" + teacherLabel(member.type) + ")").join(", ");
+    const memo = [draft.label, faculty].filter(Boolean).join(" · ");
     const sheetId = writeSheetIds.get(tab);
     if (overall) {
       const existing = await googleApi("/values/" + encodeURIComponent(quoteTab(tab) + "!B2:C5000"));
@@ -586,51 +523,19 @@
         throw new Error("부서입력에 이미 등록된 지표가 있습니다. 해당 기록에서 수정하세요.");
       }
     }
-    const fields = overall ? [[0, date], [2, first.name], [3, first.value], [4, values.memo]] :
-      [[0, date], [2, values.department], [3, values.item], [4, values.amount], [5, first?.name], [6, first?.value], [7, values.memo]];
+    const fields = overall ? [[0, date], [2, first.name], [3, first.value], [4, memo]] :
+      [[0, date], [2, department], [3, expense?.name], [4, expense?.amount], [5, first?.name], [6, first?.value], [7, memo]];
     const requests = fields.filter(([column, value]) => (original[column] ?? "") !== (value ?? ""))
       .map(([column, value]) => updateRow(sheetId, rowIndex, column, [value]));
-    if (additional.length) requests.push(append(tab, additional.map(item => overall
-      ? [date, original[1], item.name, item.value, values.memo]
-      : [date, original[1], values.department, null, null, item.name, item.value, values.memo])));
+    const extraRows = [
+      ...additionalExpenses.map(item => [date, original[1], department, item.name, item.amount, null, null, memo]),
+      ...additional.map(item => overall
+        ? [date, original[1], item.name, item.value, memo]
+        : [date, original[1], department, null, null, item.name, item.value, memo])
+    ];
+    if (extraRows.length) requests.push(append(tab, extraRows));
     if (requests.length) await write(requests);
-  }
-  editForm.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (editSubmit.disabled || !operationToEdit) return;
-    const values = Object.fromEntries(new FormData(editForm));
-    values.item = values.item.trim();
-    values.amount = values.amount === "" ? null : Number(values.amount);
-    const achievements = [...achievementRows.children].map(row => ({
-      name: row.querySelector("select").value,
-      value: parseIndicatorNumber(row.querySelector("input").value)
-    }));
-    if (achievements.some(item => !item.name || !Number.isFinite(item.value)) ||
-        new Set(achievements.map(item => item.name)).size !== achievements.length) {
-      editError.textContent = "성과지표와 달성값을 확인하세요. 같은 지표는 한 번만 선택할 수 있습니다.";
-      return;
-    }
-    const overall = operationToEdit.sheetOperation.department;
-    const hasExpense = !overall && !!(values.item || values.amount != null);
-    if (hasExpense && (!values.item || !Number.isSafeInteger(values.amount) || values.amount < 0)) {
-      editError.textContent = "지출 항목과 원 단위 금액을 확인하세요.";
-      return;
-    }
-    if (!hasExpense && !achievements.length) {
-      editError.textContent = "지출 또는 성과 내역을 입력하세요.";
-      return;
-    }
-    editSubmit.disabled = true;
-    editError.textContent = "";
-    try {
-      await updateSheetOperation(operationToEdit, values, achievements);
-      operationEditor.close();
-    } catch (error) {
-      editError.textContent = error.message;
-    } finally {
-      editSubmit.disabled = false;
-    }
-  });
+  };
 
   window.ctlSheetProgram = id => {
     if (!window.ctlSheetActive) return false;
