@@ -290,6 +290,9 @@
         rangeQuery.append("ranges", quoteTab(name) + "!A2:" + String.fromCharCode(64 + Math.min(end, grid.columnCount)) + Math.min(5000, grid.rowCount));
         return true;
       });
+      const allocationGrid = tabs.sheets.find(sheet => sheet.properties.title === "학과별 예산 배분")?.properties.gridProperties;
+      const readAllocations = allocationGrid?.rowCount >= 2 && allocationGrid.columnCount >= 3;
+      if (readAllocations) rangeQuery.append("ranges", quoteTab("학과별 예산 배분") + "!A2:C" + allocationGrid.rowCount);
       const [values, metadata] = await Promise.all([
         rangeQuery.has("ranges") ? googleApi("/values:batchGet", rangeQuery) : { valueRanges: [] },
         metadataQuery.has("ranges") ? googleApi("", metadataQuery) : { sheets: [] }
@@ -299,6 +302,7 @@
       let nextRange = readableParts.length + Number(readIndicators);
       const [activityRows, departmentRows] = activityRanges.map(read =>
         read ? values.valueRanges[nextRange++]?.values ?? [] : []);
+      window.ctlSheetAllocations = readAllocations ? values.valueRanges[nextRange]?.values ?? [] : [];
       values.valueRanges = tabNames.map(name => rangesByPart.get(name) ?? {});
       const partsMetadata = new Map(metadata.sheets.map(sheet => [sheet.properties.sheetId, sheet.data]));
       tabs.sheets.forEach(sheet => { sheet.data = partsMetadata.get(sheet.properties.sheetId); });
