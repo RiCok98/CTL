@@ -189,6 +189,15 @@
       byId("sheetsRefresh").hidden = false;
       byId("storageMode").textContent = "구글 스프레드시트 공용 데이터";
       byId("sheetsOpen").textContent = "구글 시트 연결됨";
+      const reconnect = byId("programReconnect");
+      if (reconnect && !reconnect.hidden) {
+        reconnect.hidden = true;
+        if (window.ctlSheetWritable) byId("formError").hidden = true;
+        else {
+          message("formError", "연결된 시트에서 앱 등록을 쓰려면 최신 CTL 템플릿의 탭과 열 구성이 필요합니다.");
+          byId("formError").hidden = false;
+        }
+      }
       render();
       message("sheetsStatus", records.length + "개 프로그램을 불러왔습니다.");
     } catch (error) {
