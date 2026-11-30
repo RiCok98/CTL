@@ -328,12 +328,14 @@ function addExpense(expense = {}) {
   return row;
 }
 $("expenseAdd").onclick = () => addExpense().querySelector(".expense-name").focus();
-function addIndicator(indicator = {}) {
+function addIndicator(indicator = {}, fixedName = false) {
   const row = $("indicatorTemplate").content.firstElementChild.cloneNode(true);
   row.dataset.indicatorId = indicator.id ?? crypto.randomUUID();
   for (const field of row.querySelectorAll("[data-indicator]")) {
     field.value = indicator[field.dataset.indicator] ?? (field.dataset.indicator === "actual" ? 0 : "");
   }
+  row.querySelector('[data-indicator="indicator"]').readOnly = fixedName;
+  row.querySelector(".indicator-remove").hidden = fixedName;
   row.querySelector(".indicator-remove").onclick = () => {
     row.remove();
     $("indicatorAdd").disabled = false;
@@ -345,15 +347,22 @@ function addIndicator(indicator = {}) {
 }
 $("indicatorAdd").onclick = () => addIndicator().querySelector("input").focus();
 function openEdit(id) {
-  if (id && window.ctlSheetProgram?.(id)) return;
+  const sheetRecord = window.ctlSheetActive && programs.find(program => program.id === id);
+  const sheetEdit = !!(sheetRecord?.code && window.ctlSheetWritable);
+  if (id && !sheetEdit && window.ctlSheetProgram?.(id)) return;
   editing = programs.find(p => p.id === id);
   const record = editing || { name: "", fund: $("fund").value, year: Number(view === "funding" ? $("fundYear").value : $("year").value) || thisYear, part: $(view === "operations" ? "operationPart" : view === "funding" ? "fundPart" : "part").value, lead: $(view === "funding" ? "fundLead" : "lead").value, org: "", budget: 0, spent: 0, target: 0, actual: 0, unit: "", owner: accountName };
   for (const input of $("form").querySelectorAll("[name]")) input.value = record[input.name] ?? "";
-  $("form").elements.completion.value = completionStatus(record);
+  const fields = $("form").elements;
+  fields.completion.value = completionStatus(record);
+  fields.part.disabled = sheetEdit;
+  fields.indicator.readOnly = sheetEdit && !!record.indicator;
+  fields.indicatorNote.readOnly = sheetEdit && !!record.indicator && !record.sheetIndicator;
+  $("teacherAdd").closest("fieldset").hidden = sheetEdit;
   updateOrganizationField();
   $("extraIndicators").replaceChildren();
   $("indicatorAdd").disabled = false;
-  (record.extraIndicators ?? []).forEach((indicator, index) => addIndicator({ ...indicator, id: indicatorId(indicator, index) }));
+  (record.extraIndicators ?? []).forEach((indicator, index) => addIndicator({ ...indicator, id: indicatorId(indicator, index) }, sheetEdit));
   $("legacySpent").hidden = $("legacyExpenses").hidden = !shared || !!window.ctlSheetActive;
   $("form").elements.spent.disabled = !shared || !!window.ctlSheetActive;
   $("expenses").replaceChildren();
@@ -363,7 +372,7 @@ function openEdit(id) {
   $("teacherAdd").disabled = false;
   for (const teacher of record.teachers ?? []) addTeacher(teacher);
   $("dialogTitle").textContent = editing ? "프로그램 수정" : "프로그램 등록";
-  $("remove").hidden = !editing;
+  $("remove").hidden = !editing || sheetEdit;
   $("formError").hidden = true;
   $("programReconnect").hidden = !window.ctlSheetReconnect || !!window.ctlSheetActive;
   $("dialog").showModal();
@@ -392,8 +401,8 @@ async function persist(record, deleted = false) {
       if (!window.ctlSheetWritable) {
         throw new Error("현재 연결한 시트에서는 등록할 수 없습니다. 최신 CTL 템플릿으로 만든 시트를 연결하세요.");
       }
-      if (deleted || editing) throw new Error("구글 시트에서 프로그램을 수정하세요.");
-      await window.ctlSheetSaveProgram(record);
+      if (deleted) throw new Error("프로그램 삭제는 구글 시트에서 진행하세요.");
+      await window.ctlSheetSaveProgram(record, editing);
       $("dialog").close();
       return true;
     }
@@ -446,6 +455,7 @@ $("form").addEventListener("submit", async event => {
     return;
   }
   const p = Object.fromEntries([...new FormData(event.currentTarget)].map(([key, value]) => [key, value.trim()]));
+  if (window.ctlSheetActive && editing) p.part = editing.part;
   if (!p.name || !p.fund || !p.unit || !p.owner || !parts.includes(p.part) || !leads.includes(p.lead)) {
     setFormError("프로그램명, 재원, 성과 단위, 담당자, 파트와 운영 유형을 입력하세요.");
     return;
