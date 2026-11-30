@@ -113,6 +113,7 @@
         label: String((department ? fifth : memo) || (expense ? fourth : indicatorName) || ""),
         department: department ? "" : String(third ?? ""),
         amount: expense ? amount : 0,
+        sheetExpense: expense ? { rowIndex: index + 1, original: row } : null,
         expenseItems: expense ? [{ name: String(fourth ?? ""), amount }] : [],
         achievements: achievement ? [{ indicatorName, value, unit }] : [],
         sheetUrl: "https://docs.google.com/spreadsheets/d/" + bookId + "/edit#gid=" +
@@ -493,6 +494,84 @@
       [date, program.code, record.department, null, null, item.indicatorName, item.value, [record.label, faculty].filter(Boolean).join(" · ")]);
     await write([append("지출·실적", [...expenses, ...metrics])]);
   };
+
+  const expenseEditor = document.createElement("dialog");
+  expenseEditor.setAttribute("aria-labelledby", "sheetExpenseEditTitle");
+  expenseEditor.innerHTML = `
+    <form>
+      <div class="row"><h2 id="sheetExpenseEditTitle">지출 수정</h2>
+        <button class="secondary" type="button" aria-label="닫기">✕</button></div>
+      <div class="fields">
+        <label>지출일<input name="date" type="date" required></label>
+        <label>학과명<input name="department" maxlength="100"></label>
+        <label>지출 항목<input name="item" maxlength="100" required></label>
+        <label>금액 (원)<input name="amount" type="number" min="0" step="1" required></label>
+        <label class="wide">메모<textarea name="memo" rows="2"></textarea></label>
+      </div>
+      <p class="notice" role="alert"></p>
+      <button class="primary" type="submit">저장</button>
+    </form>`;
+  document.body.append(expenseEditor);
+  const expenseForm = expenseEditor.querySelector("form");
+  const expenseSubmit = expenseForm.querySelector('[type="submit"]');
+  const expenseError = expenseForm.querySelector('[role="alert"]');
+  let expenseToEdit;
+  expenseForm.querySelector('[type="button"]').onclick = () => {
+    if (!expenseSubmit.disabled) expenseEditor.close();
+  };
+  expenseEditor.addEventListener("cancel", event => {
+    if (expenseSubmit.disabled) event.preventDefault();
+  });
+  window.ctlSheetEditExpense = id => {
+    const record = window.ctlSheetOperationRecords?.find(item => item.id === id);
+    if (!window.ctlSheetActive || !record?.sheetExpense) return;
+    expenseToEdit = record;
+    const [, , department, item, amount, , , memo] = record.sheetExpense.original;
+    Object.entries({ date: record.date, department, item, amount, memo }).forEach(([field, value]) => {
+      expenseForm.elements[field].value = value ?? "";
+    });
+    expenseError.textContent = "";
+    expenseEditor.showModal();
+  };
+  async function updateSheetExpense(record, values) {
+    const tab = "지출·실적";
+    const {rowIndex, original} = record.sheetExpense;
+    const row = rowIndex + 1;
+    const range = encodeURIComponent(quoteTab(tab) + "!A" + row + ":H" + row);
+    const result = await googleApi("/values/" + range, {valueRenderOption: "UNFORMATTED_VALUE"});
+    const current = result.values?.[0] ?? [];
+    if (Array.from({length: 8}, (_, index) => (current[index] ?? "") !== (original[index] ?? "")).some(Boolean)) {
+      throw new Error("시트의 해당 행이 변경됐습니다. 최신 기록을 불러온 뒤 다시 수정하세요.");
+    }
+    const date = typeof original[0] === "number"
+      ? Date.parse(values.date + "T00:00:00Z") / 86400000 + 25569 : values.date;
+    const sheetId = writeSheetIds.get(tab);
+    const requests = [[0, date], [2, values.department], [3, values.item], [4, values.amount], [7, values.memo]]
+      .filter(([column, value]) => (original[column] ?? "") !== value)
+      .map(([column, value]) => updateRow(sheetId, rowIndex, column, [value]));
+    if (requests.length) await write(requests);
+  }
+  expenseForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (expenseSubmit.disabled || !expenseToEdit) return;
+    const values = Object.fromEntries(new FormData(expenseForm));
+    values.amount = Number(values.amount);
+    values.item = values.item.trim();
+    if (!values.item || !Number.isSafeInteger(values.amount) || values.amount < 0) {
+      expenseError.textContent = "지출 항목과 원 단위 금액을 확인하세요.";
+      return;
+    }
+    expenseSubmit.disabled = true;
+    expenseError.textContent = "";
+    try {
+      await updateSheetExpense(expenseToEdit, values);
+      expenseEditor.close();
+    } catch (error) {
+      expenseError.textContent = error.message;
+    } finally {
+      expenseSubmit.disabled = false;
+    }
+  });
 
   window.ctlSheetProgram = id => {
     if (!window.ctlSheetActive) return false;
