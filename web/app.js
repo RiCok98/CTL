@@ -701,7 +701,7 @@ function renderOperations() {
     <td>${esc(record.label)}${(record.expenseItems ?? []).map(item => "<br><small class=hint>" + esc(item.name) + " " + won(item.amount) + "</small>").join("")}</td><td>${[record.department, ...operationFaculty(record).map(member =>
       member.name + (member.type ? " (" + teacherLabel(member.type) + ")" : ""))].filter(Boolean).map(esc).join("<br>") || "—"}</td><td>${hasOperation(record, "expense") ? won(record.amount) : "—"}</td>
     <td>${operationAchievements(record).map(i => esc(i.indicatorName) + " · " + number(i.value) + " " + esc(i.unit)).join("<br>") || "—"}</td>
-    <td>${record.sheetUrl ? `<div class="actions">${record.sheetOperation && window.ctlSheetEditOperation ?
+    <td>${record.sheetUrl ? `<div class="actions">${record.sheetOperation && window.ctlSheetWritable && window.ctlSheetUpdateOperation ?
       `<button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>` : ""}
       <a href="${esc(record.sheetUrl)}" target="_blank" rel="noopener">시트에서 열기</a></div>` :
       `<div class="actions"><button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>
@@ -736,7 +736,9 @@ function openOperationEntry(record) {
   select.value = record?.programId || $("operationProgram").value || (filtered.length === 1 ? filtered[0].id : "");
   select.disabled = !!record;
   for (const input of form.querySelectorAll('[name="kind"]')) input.disabled =
-    input.value !== "programAverage" && !!record && hasOperation(record, "programAverage");
+    record?.sheetOperation
+      ? (record.sheetOperation.department ? input.value !== "programAverage" : input.value === "programAverage")
+      : input.value !== "programAverage" && !!record && hasOperation(record, "programAverage");
   if (record) {
     for (const field of ["date", "label", "department"]) {
       form.elements[field].value = record[field] ?? "";
@@ -941,7 +943,8 @@ $("operationForm").addEventListener("submit", async event => {
     if (submit.disabled) return;
     submit.disabled = true;
     try {
-      await window.ctlSheetSaveOperation(program, record);
+      if (previous?.sheetOperation) await window.ctlSheetUpdateOperation(previous, record);
+      else await window.ctlSheetSaveOperation(program, record);
       $("operationDialog").close();
       $("operationNotice").textContent = "구글 시트에 기록을 저장했습니다.";
     } catch (error) {
@@ -966,7 +969,18 @@ $("operationRows").addEventListener("click", event => {
   const editId = event.target.closest("[data-edit-operation]")?.dataset.editOperation;
   if (editId) {
     if (window.ctlSheetActive) {
-      window.ctlSheetEditOperation?.(editId);
+      const record = window.ctlSheetOperationRecords?.find(item => item.id === editId);
+      const program = programs.find(item => item.id === record?.programId);
+      if (record && program) {
+        const options = availableAchievements(program);
+        const achievements = record.achievements.map(item => ({
+          ...item,
+          ...(options.find(option => option.indicatorName === item.indicatorName) ??
+            { indicatorId: "sheet:" + item.indicatorName })
+        }));
+        const original = record.sheetOperation.original;
+        openOperationEntry({ ...record, achievements, label: original[record.sheetOperation.department ? 4 : 7] ?? "" });
+      }
       return;
     }
     const record = operationRecords.find(item => item.id === editId);
