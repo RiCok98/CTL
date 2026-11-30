@@ -284,12 +284,6 @@ function updateOrganizationField() {
   const form = $("form");
   const lead = form.elements.lead.value;
   const beforeDepartmentSelection = lead === "학과주도";
-  const allocation = $("allocationMode");
-  if (allocation) {
-    allocation.hidden = !beforeDepartmentSelection || !window.ctlSheetWritable;
-    form.elements.allocationMode.disabled = allocation.hidden;
-    if (!form.elements.allocationMode.value) form.elements.allocationMode.value = "연간";
-  }
   $("orgField").hidden = beforeDepartmentSelection;
   form.elements.org.disabled = beforeDepartmentSelection;
   $("orgLabel").textContent = lead === "부서주도" ? "주관 부서명" : "주관 학과·부서명";
@@ -667,15 +661,15 @@ function operatingPrograms({ ignoreProgram = false } = {}) {
 }
 const programOption = program => new Option(program.name + " · " + (program.year || "—") + " · " + (program.part || "미분류"), program.id);
 const departmentBudgetKey = text => String(text ?? "").trim().normalize("NFC").toLowerCase();
-const departmentSemesterKey = (program, name, semester) =>
-  JSON.stringify([departmentBudgetKey(name), program?.allocationMode === "학기별" ? String(semester ?? "") : ""]);
+const departmentSemesterKey = (name, semester) =>
+  JSON.stringify([departmentBudgetKey(name), String(semester ?? "").trim()]);
 function departmentBudgetRows(program, allocations, records) {
   const departments = new Map();
   const departmentFor = (name, semester) => {
     if (!departmentBudgetKey(name)) return null;
-    const key = departmentSemesterKey(program, name, semester);
+    const key = departmentSemesterKey(name, semester);
     if (!departments.has(key)) departments.set(key, { name: String(name).trim(),
-      semester: program.allocationMode === "학기별" ? String(semester ?? "") : "", allocated: null, spent: 0 });
+      semester: String(semester ?? "").trim(), allocated: null, spent: 0 });
     return departments.get(key);
   };
   for (const [index, [code, name, amount, , , , , semester]] of allocations.entries()) {
@@ -751,7 +745,7 @@ function renderOperations() {
   const academicById = new Map(academic.map(program => [program.id, program]));
   const allocations = window.ctlSheetActive ? window.ctlSheetAllocations ?? [] : [];
   const budgets = new Map(academic.map(program => [program.id, new Map(
-    departmentBudgetRows(program, allocations, source).map(item => [departmentSemesterKey(program, item.name, item.semester), item])
+    departmentBudgetRows(program, allocations, source).map(item => [departmentSemesterKey(item.name, item.semester), item])
   )]));
   const actions = $("allocationActions");
   if (actions) actions.innerHTML = academic.map(program => allocationButton(program, "",
@@ -768,11 +762,11 @@ function renderOperations() {
     return heading + group.map(record => {
       const program = academicById.get(record.programId);
       const key = departmentBudgetKey(record.department);
-      const item = program ? budgets.get(record.programId)?.get(departmentSemesterKey(program, record.department, record.semester)) : null;
+      const item = program ? budgets.get(record.programId)?.get(departmentSemesterKey(record.department, record.semester)) : null;
       const amount = item?.allocated;
       return `
     <tr><td>${esc(names.get(record.programId))}</td><td>${esc(record.date)}</td><td>${displayedOperationKinds(record).map(operationTypeLabel).join(" · ")}</td>
-    <td>${[record.department, record.semester || (program?.allocationMode === "학기별" && record.department ? "학기 미지정" : ""), ...operationFaculty(record).map(member =>
+    <td>${[record.department, record.semester, ...operationFaculty(record).map(member =>
       member.name + (member.type ? " (" + teacherLabel(member.type) + ")" : ""))].filter(Boolean).map(esc).join("<br>") || "—"}</td>
     <td>${program && key ? (amount == null ? "미배정" : won(amount)) : "—"}</td>
     <td>${hasOperation(record, "expense") ? won(record.amount) +
@@ -790,7 +784,7 @@ function renderOperations() {
   for (const record of records) {
     if (!activeDepartments.has(record.programId)) activeDepartments.set(record.programId, new Set());
     const program = academicById.get(record.programId);
-    if (program) activeDepartments.get(record.programId).add(departmentSemesterKey(program, record.department, record.semester));
+    if (program) activeDepartments.get(record.programId).add(departmentSemesterKey(record.department, record.semester));
   }
   const allocationOnly = academic.flatMap(program => [...budgets.get(program.id)].filter(([key]) =>
     !activeDepartments.get(program.id)?.has(key)).map(([, item]) =>
@@ -892,12 +886,12 @@ function updateOperationAllocationAmount() {
   if (!field || field.disabled) return;
   const program = programs.find(item => item.id === $("operationEntryProgram").value);
   const semester = form.elements.semester?.value ?? "";
-  const department = departmentSemesterKey(program, form.elements.department.value, semester);
+  const department = departmentSemesterKey(form.elements.department.value, semester);
   const key = JSON.stringify([program?.id, department]);
   if (field.dataset.departmentKey === key) return;
   field.dataset.departmentKey = key;
   const match = departmentBudgetRows(program, window.ctlSheetAllocations ?? [], [])
-    .find(item => departmentSemesterKey(program, item.name, item.semester) === department);
+    .find(item => departmentSemesterKey(item.name, item.semester) === department);
   field.value = match?.allocated ?? "";
 }
 function updateOperationEntry() {
@@ -914,11 +908,10 @@ function updateOperationEntry() {
   }
   const semester = $("operationSemester");
   if (semester) {
-    const required = academic && program.allocationMode === "학기별";
-    semester.hidden = !required;
+    const enabled = !!program && !operationTypesSelected().includes("programAverage");
+    semester.hidden = !enabled;
     const field = semester.querySelector("select");
-    field.disabled = !required || !!field.dataset.fixed;
-    field.required = required && !field.dataset.fixed;
+    field.disabled = !enabled || !!field.dataset.fixed;
   }
   $("operationDepartment").hidden = !academic;
   $("operationDepartment").querySelector("input").disabled = !academic;
@@ -1051,7 +1044,7 @@ $("operationForm").addEventListener("submit", async event => {
     return fail("학과명과 0 이상의 원 단위 배정액을 입력하세요.");
   }
   const semester = String(data.get("semester") ?? event.currentTarget.elements.semester?.dataset.fixed ?? "");
-  if (needsAllocation && program.allocationMode === "학기별" && !["1학기", "2학기"].includes(semester)) return fail("학기를 선택하세요.");
+  if (semester && !["1학기", "2학기"].includes(semester)) return fail("학기를 확인하세요.");
   const allocationOnly = !old && !kinds.length && needsAllocation;
   if (!kinds.length && !retained.length && !allocationOnly) return fail("기록 유형을 하나 이상 선택하세요.");
   if (!allocationOnly && !date) return fail("날짜를 입력하세요.");
@@ -1091,14 +1084,14 @@ $("operationForm").addEventListener("submit", async event => {
   }
   const previous = editingOperation;
   const record = allocationOnly ? null : { id: previous?.id ?? crypto.randomUUID(), programId, kinds: [...kinds, ...retained], date, label, ...details,
-    ...(academic ? { department, facultyMembers, semester } : {}) };
+    semester, ...(academic ? { department, facultyMembers } : {}) };
   if (window.ctlSheetWritable) {
     const submit = event.currentTarget.querySelector('button[type="submit"]');
     if (submit.disabled) return;
     submit.disabled = true;
     try {
       const current = needsAllocation ? departmentBudgetRows(program, window.ctlSheetAllocations ?? [], [])
-        .find(item => departmentSemesterKey(program, item.name, item.semester) === departmentSemesterKey(program, department, semester))?.allocated : null;
+        .find(item => departmentSemesterKey(item.name, item.semester) === departmentSemesterKey(department, semester))?.allocated : null;
       const changed = allocation === current ? null : allocation;
       if (allocationOnly) await window.ctlSheetSaveAllocation(program, department, allocation, semester);
       else if (previous?.sheetOperation) await window.ctlSheetUpdateOperation(previous, record, changed);
