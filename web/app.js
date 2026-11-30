@@ -195,9 +195,9 @@ function renderDashboardDetails(items, comparison) {
   }).join("");
 }
 function render() {
-  $("add").hidden = !["programs", "operations"].includes(view) || (window.ctlSheetActive && !window.ctlSheetWritable) ||
-    (view === "operations" && shared && !window.ctlSheetWritable);
-  if (window.ctlSheetReconnect || window.ctlSheetActive) $("add").disabled = false;
+  $("add").hidden = view !== "programs" && (view !== "operations" ||
+    ((window.ctlSheetActive || shared) && !window.ctlSheetWritable));
+  $("add").disabled = false;
   $("add").textContent = view === "operations" ? "＋ 지출·실적 등록" : "＋ 프로그램 등록";
   $("export").hidden = !["programs", "operations"].includes(view);
   $("export").textContent = view === "operations" ? "운영 기록 CSV 내보내기" : "CSV 내보내기";
@@ -382,11 +382,15 @@ async function persist(record, deleted = false) {
       throw new Error("구글 시트를 다시 연결한 뒤 저장하세요.");
     }
     if (window.ctlSheetActive) {
-      if (!window.ctlSheetWritable || deleted || editing) throw new Error("구글 시트에서 프로그램을 수정하세요.");
+      if (!window.ctlSheetWritable) {
+        throw new Error("현재 연결한 시트에서는 등록할 수 없습니다. 최신 CTL 템플릿으로 만든 시트를 연결하세요.");
+      }
+      if (deleted || editing) throw new Error("구글 시트에서 프로그램을 수정하세요.");
       await window.ctlSheetSaveProgram(record);
       $("dialog").close();
       return true;
     }
+    if (!programStorageReady) throw new Error(storageError || "저장소를 연결 중입니다. 잠시 뒤 다시 저장하세요.");
     if (shared && !(deleted && record.local)) {
       const response = await fetch("/api/programs/" + encodeURIComponent(record.id), {
         method: deleted ? "DELETE" : "PUT",
@@ -410,7 +414,7 @@ async function persist(record, deleted = false) {
     $("dialog").close();
     return true;
   } catch (error) {
-    setFormError(shared || window.ctlSheetActive || window.ctlSheetReconnect ? error.message || "공유 저장에 실패했습니다." : "브라우저에 저장할 수 없습니다.");
+    setFormError(shared || window.ctlSheetActive || window.ctlSheetReconnect || !programStorageReady ? error.message || "공유 저장에 실패했습니다." : "브라우저에 저장할 수 없습니다.");
     return false;
   } finally {
     saving = false;
@@ -596,6 +600,7 @@ function operationCsvRows() {
   }
   return rows;
 }
+let programStorageReady = false;
 async function initialize() {
   try {
     const response = await fetch("/api/programs", { headers: { Accept: "application/json" } });
@@ -613,7 +618,7 @@ async function initialize() {
       programs = [...result.programs, ...local];
       $("storageMode").textContent = "프로그램은 CTL 팀과 공유됩니다.";
     }
-    $("add").disabled = false;
+    programStorageReady = true;
   } catch {
     if (window.ctlSheetActive) return;
     programs = [];
