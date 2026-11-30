@@ -556,15 +556,16 @@
     await write(requests);
   }
 
-  function nextProgramCode(codes) {
+  function nextSequentialCode(codes, prefix) {
+    const pattern = new RegExp("^" + prefix + "_(\\d+)$", "i");
     let highest = 0;
     for (const code of codes) {
-      const match = /^ST_(\d+)$/i.exec(String(code ?? "").trim());
+      const match = pattern.exec(String(code ?? "").trim());
       const number = match ? Number(match[1]) : 0;
       if (Number.isSafeInteger(number)) highest = Math.max(highest, number);
     }
-    if (highest >= Number.MAX_SAFE_INTEGER) throw new Error("프로그램 코드 번호 범위를 초과했습니다.");
-    return "ST_" + String(highest + 1).padStart(2, "0");
+    if (highest >= Number.MAX_SAFE_INTEGER) throw new Error("코드 번호 범위를 초과했습니다.");
+    return prefix + "_" + String(highest + 1).padStart(2, "0");
   }
   async function allocateProgramCode() {
     const query = new URLSearchParams({ valueRenderOption: "UNFORMATTED_VALUE" });
@@ -579,7 +580,7 @@
     for (const {name} of metadata.namedRanges ?? []) {
       if (name.startsWith("CTL_PROGRAM_")) codes.push(name.slice("CTL_PROGRAM_".length));
     }
-    return nextProgramCode(codes);
+    return nextSequentialCode(codes, "ST");
   }
 
   window.ctlSheetSaveProgram = async (program, existing) => {
@@ -649,7 +650,7 @@
     for (const {name} of metadata.namedRanges ?? []) {
       if (name.startsWith(prefix)) used.push(name.slice(prefix.length));
     }
-    const id = nextProgramCode(used);
+    const id = nextSequentialCode(used, "REC");
     // Reserve the ID atomically with the record write, using the stable ID header cell.
     return { id, reservation: { addNamedRange: { namedRange: {
       namedRangeId: "ctl_operation_" + id.toLowerCase(), name: prefix + id,
