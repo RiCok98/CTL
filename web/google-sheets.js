@@ -61,6 +61,32 @@
     return response.json();
   }
 
+  function applyIndicatorRecords(programs, activityRows, departmentRows) {
+    const history = new Map();
+    const add = (code, indicator, value, date, overall) => {
+      if (!code || !indicator || typeof value !== "number" || !Number.isFinite(value)) return;
+      const key = JSON.stringify([String(code).trim(), String(indicator).trim()]);
+      if (!history.has(key)) history.set(key, { values: [] });
+      const item = history.get(key);
+      if (!overall) {
+        item.values.push(value);
+        return;
+      }
+      const time = typeof date === "number" ? (date - 25569) * 86400000 : Date.parse(date);
+      const sortDate = Number.isFinite(time) ? time : -Infinity;
+      if (!item.overall || sortDate >= item.overall.date) item.overall = { date: sortDate, value };
+    };
+    for (const [, code, , , , indicator, value] of activityRows) add(code, indicator, value);
+    for (const [date, code, indicator, value] of departmentRows) add(code, indicator, value, date, true);
+    for (const program of programs) {
+      if (!program.code) continue;
+      for (const indicator of indicatorsFor(program)) {
+        const item = history.get(JSON.stringify([program.code, indicator.indicator.trim()]));
+        if (item) indicator.actual = aggregateIndicator(indicator, item.values, item.overall?.value);
+      }
+    }
+  }
+
   function parseRows(metadata, result, indicatorRows = []) {
     const indicatorsByCode = new Map();
     for (const [rawCode, name, unit, , target, actual, note] of indicatorRows) {
@@ -167,16 +193,26 @@
       const indicatorRowCount = indicatorSheet?.gridProperties.rowCount ?? 0;
       const readIndicators = indicatorRowCount >= 2 && indicatorSheet.gridProperties.columnCount >= 7;
       if (readIndicators) rangeQuery.append("ranges", quoteTab(indicatorTab) + "!A2:G" + indicatorRowCount);
+      const activityRanges = [["지출·실적", "G", 7], ["부서입력", "D", 4]].map(([name, end, columns]) => {
+        const grid = tabs.sheets.find(sheet => sheet.properties.title === name)?.properties.gridProperties;
+        if (!grid || grid.rowCount < 2 || grid.columnCount < columns) return false;
+        rangeQuery.append("ranges", quoteTab(name) + "!A2:" + end + Math.min(5000, grid.rowCount));
+        return true;
+      });
       const [values, metadata] = await Promise.all([
         rangeQuery.has("ranges") ? googleApi("/values:batchGet", rangeQuery) : { valueRanges: [] },
         metadataQuery.has("ranges") ? googleApi("", metadataQuery) : { sheets: [] }
       ]);
       const rangesByPart = new Map(readableParts.map((name, index) => [name, values.valueRanges[index]]));
       const indicatorRows = readIndicators ? values.valueRanges[readableParts.length]?.values : undefined;
+      let nextRange = readableParts.length + Number(readIndicators);
+      const [activityRows, departmentRows] = activityRanges.map(read =>
+        read ? values.valueRanges[nextRange++]?.values ?? [] : []);
       values.valueRanges = tabNames.map(name => rangesByPart.get(name) ?? {});
       const partsMetadata = new Map(metadata.sheets.map(sheet => [sheet.properties.sheetId, sheet.data]));
       tabs.sheets.forEach(sheet => { sheet.data = partsMetadata.get(sheet.properties.sheetId); });
       records = parseRows(tabs, values, indicatorRows);
+      applyIndicatorRecords(records, activityRows, departmentRows);
       const templateHeaders = values.valueRanges.every(range => range.values?.[0]?.[24] === "프로그램코드");
       const sheetIds = new Map(tabs.sheets.map(({properties}) => [properties.title, properties.sheetId]));
       window.ctlSheetWritable = templateHeaders &&
@@ -359,7 +395,7 @@
       const result = await googleApi("/values/" + encodeURIComponent(quoteTab("부서입력") + "!B2:C5000"));
       if ((result.values ?? []).some(([code, indicator]) =>
         String(code) === program.code && achievements.some(item => item.indicatorName === indicator))) {
-        throw new Error("이미 등록한 전체 평균은 구글 시트 부서입력 탭에서 수정하세요.");
+        throw new Error("이미 등록한 전체 값은 구글 시트 부서입력 탭에서 수정하세요.");
       }
       await write([append("부서입력", achievements.map(item =>
         [date, program.code, item.indicatorName, item.value, record.label]))]);
