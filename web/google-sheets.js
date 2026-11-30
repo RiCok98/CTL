@@ -96,7 +96,7 @@
       if (!indicatorsByCode.has(code)) indicatorsByCode.set(code, new Map());
       indicatorsByCode.get(code).set(indicator, {
         indicator, unit: String(unit ?? ""), target: Number(target) || 0,
-        actual: Number(actual) || 0, indicatorNote: String(note ?? "")
+        actual: Number(actual) || 0, indicatorNote: String(note ?? ""), sheetIndicator: true
       });
     }
     const tabs = metadata.sheets.map(sheet => sheet.properties);
@@ -344,16 +344,83 @@
     }
   }
 
-  window.ctlSheetSaveProgram = async program => {
+  const updateRow = (sheetId, rowIndex, columnIndex, values) => ({ updateCells: {
+    start: { sheetId, rowIndex, columnIndex }, rows: [cells(values)], fields: "userEnteredValue"
+  } });
+  const programValues = program => [program.year, program.name, program.fund, program.lead, program.org, program.owner,
+      completionStatus(program) === "done" ? "완료 (O)" : completionStatus(program) === "pending" ? "미완료 (X)" : "운영중",
+      program.budget];
+
+  function insertMetrics(requests, metrics) {
+    if (!metrics.length) return;
+    const sheetId = writeSheetIds.get(indicatorTab);
+    const range = (startRowIndex, endRowIndex) => ({
+      sheetId, startRowIndex, endRowIndex, startColumnIndex: 5, endColumnIndex: 6
+    });
+    requests.push({ insertDimension: {
+      range: { sheetId, dimension: "ROWS", startIndex: 1, endIndex: 1 + metrics.length },
+      inheritFromBefore: false
+    } }, { copyPaste: {
+      source: range(1 + metrics.length, 2 + metrics.length),
+      destination: range(1, 1 + metrics.length), pasteType: "PASTE_FORMULA"
+    } });
+    const rowIndex = 1;
+    for (const [offset, metric] of metrics.entries()) {
+      for (const [columnIndex, values] of [[0, metric.slice(0, 5)], [6, [metric[6]]]]) {
+        requests.push({ updateCells: { start: { sheetId: writeSheetIds.get(indicatorTab),
+          rowIndex: rowIndex + offset, columnIndex }, rows: [cells(values)], fields: "userEnteredValue" } });
+      }
+    }
+  }
+
+  async function editSheetProgram(program, existing) {
+    const sheetId = writeSheetIds.get(existing.parent.title);
+    if (!existing.code || program.part !== existing.part) {
+      throw new Error("구글 시트에서 프로그램코드와 파트를 확인하세요.");
+    }
+    const programRange = quoteTab(existing.parent.title) + "!Y5:Y503";
+    const metricRange = quoteTab(indicatorTab) + "!A2:B";
+    const [partRows, indicators] = (await googleApi("/values:batchGet",
+      new URLSearchParams([["ranges", programRange], ["ranges", metricRange]]))).valueRanges;
+    const matchingRows = (partRows?.values ?? []).flatMap(([code], i) =>
+      String(code ?? "").trim() === existing.code ? [i + 4] : []);
+    if (matchingRows.length !== 1) throw new Error("시트에서 프로그램코드를 한 건만 찾을 수 있어야 저장할 수 있습니다.");
+    const rowIndex = matchingRows[0];
+    const requests = [updateRow(sheetId, rowIndex, 0, programValues(program))];
+    const added = [];
+    const indicatorSheetId = writeSheetIds.get(indicatorTab);
+    const metrics = metricRows(existing.code, program);
+    const names = new Set(metrics.map(metric => metric[1]));
+    if (names.size !== metrics.length) throw new Error("같은 성과지표명을 두 번 사용할 수 없습니다.");
+    for (const metric of metrics) {
+      const matching = (indicators?.values ?? []).flatMap(([code, name], i) =>
+        String(code ?? "").trim() === existing.code && String(name ?? "").trim() === metric[1] ? [i + 1] : []);
+      if (matching.length > 1) throw new Error("성과지표 탭에 같은 이름의 지표가 두 번 등록되어 있습니다.");
+      if (matching.length === 1) {
+        requests.push(updateRow(indicatorSheetId, matching[0], 2, metric.slice(2, 5)),
+          updateRow(indicatorSheetId, matching[0], 6, [metric[6]]));
+      } else if (!existing.sheetIndicator && existing.indicator === metric[1]) {
+        requests.push(updateRow(sheetId, rowIndex, 20, [program.unit]),
+          updateRow(sheetId, rowIndex, 22, [program.target]));
+      } else if (indicatorsFor(existing).some(item => item.indicator === metric[1])) {
+        throw new Error("시트에서 성과지표가 변경되었습니다. 최신 기록을 불러온 뒤 다시 수정하세요.");
+      } else {
+        added.push(metric);
+      }
+    }
+    insertMetrics(requests, added);
+    await write(requests);
+  }
+
+  window.ctlSheetSaveProgram = async (program, existing) => {
+    if (existing) return editSheetProgram(program, existing);
     const tab = tabNames[labels.indexOf(program.part)];
     const sheetId = writeSheetIds.get(tab);
     if (records.some(item => item.parent.title === tab && item.row >= 503)) {
       throw new Error("파트 탭의 등록 범위가 가득 찼습니다.");
     }
     const code = crypto.randomUUID();
-    const row = [program.year, program.name, program.fund, program.lead, program.org, program.owner,
-      completionStatus(program) === "done" ? "완료 (O)" : completionStatus(program) === "pending" ? "미완료 (X)" : "운영중",
-      program.budget];
+    const row = programValues(program);
     const update = (columnIndex, values) => ({ updateCells: {
       start: { sheetId, rowIndex: 4, columnIndex }, rows: [cells(values)], fields: "userEnteredValue"
     } });
@@ -365,26 +432,7 @@
       pasteType: "PASTE_FORMULA"
     } }, update(0, row), update(16, [program.teachers.map(member => [member.name, member.type, member.affiliation].filter(Boolean).join(" / ")).join("\n")]), update(24, [code])];
     const metrics = metricRows(code, program);
-    if (metrics.length) {
-      const sheetId = writeSheetIds.get(indicatorTab);
-      const range = (startRowIndex, endRowIndex) => ({
-        sheetId, startRowIndex, endRowIndex, startColumnIndex: 5, endColumnIndex: 6
-      });
-      requests.push({ insertDimension: {
-        range: { sheetId, dimension: "ROWS", startIndex: 1, endIndex: 1 + metrics.length },
-        inheritFromBefore: false
-      } }, { copyPaste: {
-        source: range(1 + metrics.length, 2 + metrics.length),
-        destination: range(1, 1 + metrics.length), pasteType: "PASTE_FORMULA"
-      } });
-      const rowIndex = 1;
-      for (const [offset, metric] of metrics.entries()) {
-        for (const [columnIndex, values] of [[0, metric.slice(0, 5)], [6, [metric[6]]]]) {
-          requests.push({ updateCells: { start: { sheetId: writeSheetIds.get(indicatorTab),
-            rowIndex: rowIndex + offset, columnIndex }, rows: [cells(values)], fields: "userEnteredValue" } });
-        }
-      }
-    }
+    insertMetrics(requests, metrics);
     await write(requests);
   };
   window.ctlSheetSaveOperation = async (program, record) => {
