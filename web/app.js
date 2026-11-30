@@ -658,17 +658,17 @@ function operatingPrograms({ ignoreProgram = false } = {}) {
     (!$("operationLead").value || program.lead === $("operationLead").value));
 }
 const programOption = program => new Option(program.name + " · " + (program.year || "—") + " · " + (program.part || "미분류"), program.id);
+const departmentBudgetKey = text => String(text ?? "").trim().normalize("NFC").toLowerCase();
 function departmentBudgetRows(program, allocations, records) {
   const departments = new Map();
-  const keyFor = text => String(text ?? "").trim().normalize("NFC").toLowerCase();
   const departmentFor = name => {
-    const key = keyFor(name);
+    const key = departmentBudgetKey(name);
     if (!key) return null;
     if (!departments.has(key)) departments.set(key, { name: String(name).trim(), allocated: null, spent: 0 });
     return departments.get(key);
   };
   for (const [code, name, amount] of allocations) {
-    if (!program.code || keyFor(code) !== keyFor(program.code) || typeof amount !== "number" ||
+    if (!program.code || departmentBudgetKey(code) !== departmentBudgetKey(program.code) || typeof amount !== "number" ||
         !Number.isFinite(amount) || amount < 0) continue;
     const department = departmentFor(name);
     if (department) department.allocated = (department.allocated ?? 0) + amount;
@@ -722,43 +722,18 @@ function openDepartmentBudget(program, name = "", amount = null) {
   document.body.append(dialog);
   dialog.showModal();
 }
-function renderDepartmentBudgets(programs, records) {
-  let section = $("departmentBudgets");
-  if (!section) {
-    section = document.createElement("section");
-    section.id = "departmentBudgets";
-    section.style.marginTop = "22px";
-    $("operationSummary").closest(".tablewrap").after(section);
-  }
-  section.onclick = event => {
-    const button = event.target.closest("[data-allocation-program]");
-    if (!button) return;
-    const program = programs.find(item => item.id === button.dataset.allocationProgram);
-    if (program) openDepartmentBudget(program, button.dataset.allocationName,
-      button.dataset.allocationAmount === "" ? null : Number(button.dataset.allocationAmount));
-  };
-  const academic = programs.filter(program => program.lead === "학과주도");
-  section.hidden = !academic.length;
-  const allocations = window.ctlSheetActive ? window.ctlSheetAllocations ?? [] : [];
-  section.innerHTML = academic.length ? "<h2>학과별 예산 배분</h2>" + academic.map(program => {
-    const rows = departmentBudgetRows(program, allocations, records);
-    const editable = !!(program.code && window.ctlSheetWritable && window.ctlSheetSaveAllocation);
-    const edit = (name, amount, label) => editable ? `<button class="secondary" type="button"
-      data-allocation-program="${esc(program.id)}" data-allocation-name="${esc(name)}"
-      data-allocation-amount="${amount ?? ""}">${label}</button>` : "";
-    const assigned = rows.reduce((total, item) => total + (item.allocated ?? 0), 0);
-    const remaining = program.budget - assigned;
-    return `<section style="margin-top:12px"><div class="row"><strong>${esc(program.name)}</strong>
-      ${edit("", null, "＋ 학과 배정 추가")}<span class="hint">전체 예산 ${won(program.budget)} · 배정 합계 ${won(assigned)} · ${remaining < 0
-        ? "초과 배정 " + won(-remaining) : "미배분 " + won(remaining)}</span></div>
-      <div class="tablewrap"><table><thead><tr><th>학과</th><th>배정액</th><th>누적 집행액</th><th>배정 잔액</th><th>집행률</th>${editable ? "<th>관리</th>" : ""}</tr></thead>
-      <tbody>${rows.map(item => `<tr><td>${esc(item.name)}</td><td>${item.allocated == null ? "미배정" : won(item.allocated)}</td>
-      <td>${won(item.spent)}</td><td>${item.allocated == null ? "—" : won(item.allocated - item.spent)}</td>
-      <td>${item.allocated ? pct(item.spent, item.allocated) : "—"}</td>
-      ${editable ? "<td>" + edit(item.name, item.allocated, item.allocated == null ? "배정 입력" : "수정") + "</td>" : ""}</tr>`).join("") ||
-      `<tr><td colspan="${editable ? 6 : 5}">학과별 예산 배분 또는 지출 기록이 없습니다.</td></tr>`}</tbody></table></div></section>`;
-  }).join("") : "";
+function allocationButton(program, name, amount, label) {
+  if (!program?.code || !window.ctlSheetWritable || !window.ctlSheetSaveAllocation) return "";
+  return `<button class="secondary" type="button" data-allocation-program="${esc(program.id)}"
+    data-allocation-name="${esc(name)}" data-allocation-amount="${amount ?? ""}">${esc(label)}</button>`;
 }
+$("operationPanel").addEventListener("click", event => {
+  const button = event.target.closest("[data-allocation-program]");
+  if (!button) return;
+  const program = programs.find(item => item.id === button.dataset.allocationProgram);
+  if (program) openDepartmentBudget(program, button.dataset.allocationName,
+    button.dataset.allocationAmount === "" ? null : Number(button.dataset.allocationAmount));
+});
 function renderOperations() {
   const local = !shared && !window.ctlSheetActive;
   selectOptions($("operationYear"), "전체 연도", [...new Set(programs.map(p => p.year).filter(Boolean))].sort((a,b) => b-a));
@@ -788,28 +763,57 @@ function renderOperations() {
   ).join("") || '<tr><td colspan="11">조건에 맞는 프로그램이 없습니다.</td></tr>';
   const names = new Map(visible.map(program => [program.id, program.name]));
   const source = window.ctlSheetActive ? window.ctlSheetOperationRecords ?? [] : local ? operationRecords : [];
-  renderDepartmentBudgets(visible, source);
+  const academic = visible.filter(program => program.lead === "학과주도");
+  const academicById = new Map(academic.map(program => [program.id, program]));
+  const allocations = window.ctlSheetActive ? window.ctlSheetAllocations ?? [] : [];
+  const budgets = new Map(academic.map(program => [program.id, new Map(
+    departmentBudgetRows(program, allocations, source).map(item => [departmentBudgetKey(item.name), item])
+  )]));
+  const actions = $("allocationActions");
+  if (actions) actions.innerHTML = academic.map(program => allocationButton(program, "", null,
+    academic.length === 1 ? "＋ 학과 배정 추가" : "＋ 학과 배정 추가 · " + program.name)).join("");
   const records = source.filter(record => names.has(record.programId) && displayedOperationKinds(record).length).reverse();
   const groups = Map.groupBy(records, operationGroupKey);
-  $("operationRows").innerHTML = [...groups.values()].map(group => {
+  const history = [...groups.values()].map(group => {
     const first = group[0];
-    const heading = hasOperation(first, "programAverage") ? `<tr class="operation-group"><th colspan="7">${esc(names.get(first.programId))} · 부서입력(만족도 및 사후검사)</th></tr>` : first.department ? `<tr class="operation-group"><th colspan="7">
+    const heading = hasOperation(first, "programAverage") ? `<tr class="operation-group"><th colspan="9">${esc(names.get(first.programId))} · 부서입력(만족도 및 사후검사)</th></tr>` : first.department ? `<tr class="operation-group"><th colspan="9">
       ${esc(names.get(first.programId))} · ${esc(first.department)}${operationFaculty(first).length ?
         " · " + operationFaculty(first).map(member => esc(member.name)).join(", ") : ""}
       <small>${group.length}건 · 집행 ${won(sum(group.filter(record => hasOperation(record, "expense")), "amount"))}</small>
       </th></tr>` : "";
-    return heading + group.map(record => `
+    return heading + group.map(record => {
+      const program = academicById.get(record.programId);
+      const key = departmentBudgetKey(record.department);
+      const item = budgets.get(record.programId)?.get(key);
+      const amount = item?.allocated;
+      return `
     <tr><td>${esc(names.get(record.programId))}</td><td>${esc(record.date)}</td><td>${displayedOperationKinds(record).map(operationTypeLabel).join(" · ")}</td>
     <td>${[record.department, ...operationFaculty(record).map(member =>
-      member.name + (member.type ? " (" + teacherLabel(member.type) + ")" : ""))].filter(Boolean).map(esc).join("<br>") || "—"}</td><td>${hasOperation(record, "expense") ? won(record.amount) +
+      member.name + (member.type ? " (" + teacherLabel(member.type) + ")" : ""))].filter(Boolean).map(esc).join("<br>") || "—"}</td>
+    <td>${program && key ? (amount == null ? "미배정" : won(amount)) + " " +
+      allocationButton(program, record.department, amount, amount == null ? "배정 입력" : "배정 수정") : "—"}</td>
+    <td>${hasOperation(record, "expense") ? won(record.amount) +
       (record.expenseItems ?? []).map(item => "<br><small class=hint>" + esc(item.name) + " " + won(item.amount) + "</small>").join("") : "—"}</td>
+    <td>${amount == null ? "—" : won(amount - item.spent)}</td>
     <td>${operationAchievements(record).map(i => esc(i.indicatorName) + " · " + number(i.value) + " " + esc(i.unit)).join("<br>") || "—"}</td>
     <td>${record.sheetUrl ? `<div class="actions">${record.sheetOperation && window.ctlSheetWritable && window.ctlSheetUpdateOperation ?
       `<button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>` : ""}
       <a href="${esc(record.sheetUrl)}" target="_blank" rel="noopener">시트에서 열기</a></div>` :
       `<div class="actions"><button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>
-    <button class="edit danger" type="button" data-remove-operation="${esc(record.id)}">삭제</button></div>`}</td></tr>`).join("");
-  }).join("") || '<tr><td colspan="7">표시할 운영 기록이 없습니다.</td></tr>';
+    <button class="edit danger" type="button" data-remove-operation="${esc(record.id)}">삭제</button></div>`}</td></tr>`;
+    }).join("");
+  }).join("");
+  const activeDepartments = new Map();
+  for (const record of records) {
+    if (!activeDepartments.has(record.programId)) activeDepartments.set(record.programId, new Set());
+    activeDepartments.get(record.programId).add(departmentBudgetKey(record.department));
+  }
+  const allocationOnly = academic.flatMap(program => [...budgets.get(program.id)].filter(([key]) =>
+    !activeDepartments.get(program.id)?.has(key)).map(([, item]) =>
+    `<tr><td>${esc(program.name)}</td><td>—</td><td>배정</td><td>${esc(item.name)}</td>
+    <td>${won(item.allocated)} ${allocationButton(program, item.name, item.allocated, "배정 수정")}</td>
+    <td>—</td><td>${won(item.allocated - item.spent)}</td><td>—</td><td>—</td></tr>`)).join("");
+  $("operationRows").innerHTML = history + allocationOnly || '<tr><td colspan="9">표시할 운영 기록이 없습니다.</td></tr>';
 }
 function operationGroupKey(record) {
   if (hasOperation(record, "programAverage")) return "program-average:" + record.programId;
