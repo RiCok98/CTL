@@ -701,7 +701,9 @@ function renderOperations() {
     <td>${esc(record.label)}${(record.expenseItems ?? []).map(item => "<br><small class=hint>" + esc(item.name) + " " + won(item.amount) + "</small>").join("")}</td><td>${[record.department, ...operationFaculty(record).map(member =>
       member.name + (member.type ? " (" + teacherLabel(member.type) + ")" : ""))].filter(Boolean).map(esc).join("<br>") || "—"}</td><td>${hasOperation(record, "expense") ? won(record.amount) : "—"}</td>
     <td>${operationAchievements(record).map(i => esc(i.indicatorName) + " · " + number(i.value) + " " + esc(i.unit)).join("<br>") || "—"}</td>
-    <td>${record.sheetUrl ? '<a href="' + esc(record.sheetUrl) + '" target="_blank" rel="noopener">시트에서 열기</a>' :
+    <td>${record.sheetUrl ? `<div class="actions">${record.sheetExpense && window.ctlSheetEditExpense ?
+      `<button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>` : ""}
+      <a href="${esc(record.sheetUrl)}" target="_blank" rel="noopener">시트에서 열기</a></div>` :
       `<div class="actions"><button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>
     <button class="edit danger" type="button" data-remove-operation="${esc(record.id)}">삭제</button></div>`}</td></tr>`).join("");
   }).join("") || '<tr><td colspan="8">표시할 운영 기록이 없습니다.</td></tr>';
@@ -963,6 +965,10 @@ $("operationForm").addEventListener("submit", async event => {
 $("operationRows").addEventListener("click", event => {
   const editId = event.target.closest("[data-edit-operation]")?.dataset.editOperation;
   if (editId) {
+    if (window.ctlSheetActive) {
+      window.ctlSheetEditExpense?.(editId);
+      return;
+    }
     const record = operationRecords.find(item => item.id === editId);
     if (record) openOperationEntry(record);
     return;
