@@ -247,7 +247,6 @@
           unit: String(r[20] ?? ""), priorActual: r[21] === "" || r[21] === undefined ? null : Number(r[21]),
           target: Number(r[22]) || 0, actual: Number(r[23]) || 0,
           ...updatedPrimary, extraIndicators,
-          allocationMode: headers?.[27] === "배정 방식" && r[27] === "학기별" ? "학기별" : "연간",
           code: String(r[24] ?? "").trim(), room, parent, row
         }];
       });
@@ -276,7 +275,7 @@
         const { rowCount, columnCount } = tab.gridProperties;
         if (rowCount < 5 || columnCount < 2) continue;
         const endRow = Math.min(503, rowCount);
-        const endColumn = columnCount >= 28 ? "AB" : columnCount >= 27 ? "AA" : String.fromCharCode(64 + columnCount);
+        const endColumn = columnCount >= 27 ? "AA" : String.fromCharCode(64 + columnCount);
         readableParts.push(tab.title);
         rangeQuery.append("ranges", quoteTab(tab.title) + "!A4:" + endColumn + endRow);
         if (columnCount >= 27) {
@@ -456,7 +455,7 @@
       program.budget];
 
   async function allocationRequests(program, department, amount, semester = "") {
-    if (program.allocationMode === "학기별" && !["1학기", "2학기"].includes(semester)) throw new Error("학기를 선택하세요.");
+    if (semester && !["1학기", "2학기"].includes(semester)) throw new Error("학기를 확인하세요.");
     const tab = "학과별 예산 배분";
     let sheetId = writeSheetIds.get(tab);
     const requests = [];
@@ -474,7 +473,7 @@
       if (values[0]?.[0] !== "프로그램코드" || values[0]?.[1] !== "학과명" || !String(values[0]?.[2] ?? "").startsWith("배정액")) {
         throw new Error("학과별 예산 배분 탭의 A~C열 제목을 확인하세요.");
       }
-      if (semester) {
+      {
         const header = values[0]?.[7];
         if (header && header !== "학기" || !header && values.slice(1).some(row => row[7] != null && row[7] !== "")) {
           throw new Error("학과별 예산 배분 탭 H열을 확인하세요.");
@@ -490,15 +489,17 @@
     const existing = matches[0];
     const lastInput = values.findLastIndex(row => [0, 1, 2, 6, 7].some(index => row[index] != null && row[index] !== ""));
     const rowIndex = existing ?? Math.max(1, lastInput + 1);
+    const row = rowIndex + 1;
+    const source = quoteTab(activityTab);
+    const spentFormula = index =>
+      `=SUMIFS(${source}!E2:E,${source}!B2:B,A${index},${source}!C2:C,B${index},${source}!L2:L,IF(H${index}="","",H${index}))`;
     if (existing != null) {
       requests.push(updateRow(sheetId, rowIndex, 2, [amount]));
+      requests.push({ updateCells: { start: { sheetId, rowIndex, columnIndex: 3 },
+        rows: [{ values: [{ userEnteredValue: { formulaValue: spentFormula(row) } }] }], fields: "userEnteredValue" } });
     } else {
-      const row = rowIndex + 1;
-      const source = quoteTab(activityTab);
       const newRow = cells([program.code, department, amount]);
-      newRow.values.push(...[
-        `=SUMIFS(${source}!E2:E,${source}!B2:B,A${row},${source}!C2:C,B${row}${semester ? `,${source}!L2:L,H${row}` : ""})`,
-        `=C${row}-D${row}`,
+      newRow.values.push(...[spentFormula(row), `=C${row}-D${row}`,
         `=IF(C${row}>0,D${row}/C${row},"")`
       ].map((formulaValue, index) => ({
         userEnteredValue: { formulaValue },
@@ -512,7 +513,7 @@
     return requests;
   }
   window.ctlSheetSaveAllocation = async (program, department, amount, semester = "") =>
-    write([...(semester ? await activityColumnRequests() : []), ...await allocationRequests(program, department, amount, semester)]);
+    write([...await activityColumnRequests(), ...await allocationRequests(program, department, amount, semester)]);
 
   function insertMetrics(requests, metrics) {
     if (!metrics.length) return;
@@ -536,23 +537,6 @@
     }
   }
 
-  async function programAllocationModeRequests(tab, rowIndex, mode) {
-    const sheetId = writeSheetIds.get(tab);
-    const count = sheetColumnCounts.get(tab);
-    const requests = [];
-    if (count < 28) requests.push({ appendDimension: { sheetId, dimension: "COLUMNS", length: 28 - count } });
-    else {
-      const range = encodeURIComponent(quoteTab(tab) + "!AB4:AB");
-      const {values = []} = await googleApi("/values/" + range);
-      if (values[0]?.[0] && values[0][0] !== "배정 방식" ||
-          !values[0]?.[0] && values.slice(1).some(([value]) => value != null && value !== "")) {
-        throw new Error("파트 탭 AB열의 배정 방식 열을 확인하세요.");
-      }
-    }
-    requests.push(updateRow(sheetId, 3, 27, ["배정 방식"]), updateRow(sheetId, rowIndex, 27, [mode]));
-    return requests;
-  }
-
   async function editSheetProgram(program, existing) {
     const sheetId = writeSheetIds.get(existing.parent.title);
     if (!existing.code || program.part !== existing.part) {
@@ -567,9 +551,7 @@
     if (matchingRows.length !== 1) throw new Error("시트에서 프로그램코드를 한 건만 찾을 수 있어야 저장할 수 있습니다.");
     const rowIndex = matchingRows[0];
     const requests = [updateRow(sheetId, rowIndex, 0, programValues(program))];
-    if ((program.allocationMode || "연간") !== existing.allocationMode) {
-      requests.push(...await programAllocationModeRequests(existing.parent.title, rowIndex, program.allocationMode || "연간"));
-    }
+
     const added = [];
     const indicatorSheetId = writeSheetIds.get(indicatorTab);
     const metrics = metricRows(existing.code, program);
@@ -641,7 +623,6 @@
       destination: { sheetId, startRowIndex: 4, endRowIndex: 5, startColumnIndex: 8, endColumnIndex: 12 },
       pasteType: "PASTE_FORMULA"
     } }, update(0, row), update(16, [program.teachers.map(member => [member.name, member.type, member.affiliation].filter(Boolean).join(" / ")).join("\n")]), update(24, [code])];
-    if (program.allocationMode === "학기별") requests.push(...await programAllocationModeRequests(tab, 4, program.allocationMode));
     // Reserve the code in the same batch, so two app sessions cannot insert the same code.
     requests.push({ addNamedRange: { namedRange: {
       namedRangeId: "ctl_program_" + code.toLowerCase(), name: "CTL_PROGRAM_" + code,
