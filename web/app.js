@@ -162,12 +162,6 @@ function groups(items) {
     tracked: items.filter(p => targetsFor(p).length).length
   }));
 }
-function operationDetails(p) {
-  return [["신청", p.applicants, "명"], ["이수", p.completions, "명"],
-    ["신청 운영", p.requestedHours, "시간"], ["실제 운영", p.operatingHours, "시간"]]
-    .filter(([, value]) => value != null)
-    .map(([label, value, unit]) => label + " " + number(value) + unit).join("<br>") || "—";
-}
 function metricBar(label, numerator, denominator) {
   const width = denominator ? Math.min(100, numerator / denominator * 100) : 0;
   return `<div><div class="barlabel"><span>${label}</span><strong>${pct(numerator, denominator)}</strong></div><div class="track"><div class="fill" style="width:${width}%"></div></div></div>`;
@@ -260,8 +254,8 @@ function render() {
       (indicator.indicatorNote ? "<br><small class=hint>" + esc(indicator.indicatorNote) + "</small>" : "") + "</div>"
     ).join("")}</td><td>${indicatorsFor(p).map((indicator, index) =>
       "<div>" + (indicatorsFor(p).length > 1 ? esc(indicator.indicator || "지표 " + (index + 1)) + " · " : "") +
-      pct(indicator.actual, indicator.target) + "</div>").join("")}</td><td><span class="status ${status(p)}">${labels[status(p)]}</span><br><small class="hint">운영 상태: ${completionLabels[completionStatus(p)]}</small></td><td class="hint">${operationDetails(p)}</td><td>${(p.teachers ?? []).map(t => esc(t.name) + " <small class=hint>(" + esc(teacherLabel(t.type)) + (t.affiliation ? " · " + esc(t.affiliation) : "") + ")</small>").join("<br>") || "—"}</td></tr>`
-  ).join("") || '<tr><td colspan="12">조건에 맞는 프로그램이 없습니다.</td></tr>';
+      pct(indicator.actual, indicator.target) + "</div>").join("")}</td><td><span class="status ${status(p)}">${labels[status(p)]}</span><br><small class="hint">운영 상태: ${completionLabels[completionStatus(p)]}</small></td><td>${(p.teachers ?? []).map(t => esc(t.name) + " <small class=hint>(" + esc(teacherLabel(t.type)) + (t.affiliation ? " · " + esc(t.affiliation) : "") + ")</small>").join("<br>") || "—"}</td></tr>`
+  ).join("") || '<tr><td colspan="11">조건에 맞는 프로그램이 없습니다.</td></tr>';
   $("fundRows").innerHTML = groups(fundingPrograms()).map(g =>
     `<tr><td><button class="edit" data-fund="${esc(g.fund)}">${esc(g.fund)}</button></td><td>${g.items.length}개</td><td>${won(g.budget)}</td><td>${won(g.spent)}</td><td>${won(g.budget-g.spent)}</td><td>${pct(g.spent,g.budget)}</td><td>${g.reached} / ${g.tracked}개</td></tr>`
   ).join("") || '<tr><td colspan="7">등록된 프로그램이 없습니다.</td></tr>';
@@ -270,8 +264,8 @@ function setView(next) {
   view = next;
   const heading = {
     dashboard: ["대시보드", "CTL 운영 대시보드", "재원별 프로그램의 예산 집행과 목표 달성 현황을 확인하세요."],
-    programs: ["프로그램 관리", "프로그램 관리", "전체 프로그램과 누적 집행·이수 실적을 확인하세요."],
-    operations: ["프로그램 운영현황", "프로그램 운영현황", "프로그램별 지출과 회차별 이수 실적을 기록하세요."],
+    programs: ["프로그램 관리", "프로그램 관리", "전체 프로그램의 예산 집행과 성과지표를 확인하세요."],
+    operations: ["프로그램 운영현황", "프로그램 운영현황", "프로그램별 지출과 성과 달성값을 기록하세요."],
     funding: ["재원별 현황", "재원별 현황", "재원별 예산 잔액과 목표 달성 프로그램 수를 확인하세요."]
   }[next];
   $("crumb").textContent = "운영관리 / " + heading[0];
@@ -579,9 +573,9 @@ $("export").onclick = () => {
     downloadCsv(operationCsvRows(), "CTL-운영기록.csv");
     return;
   }
-  const rows = [["사업연도","프로그램","파트","운영 유형","주관 학과·부서명","재원","담당자","편성액","집행액","잔액","집행률","목표값","실적값","단위","달성률","상태","신청인원(명)","신청 운영시간(시간)","이수인원(명)","실제 운영시간(시간)","운영교원·직원","운영 완료 여부","성과·자율지표명","지표 구분","세부요소 / 산출항목","전년도 실적","세부 지출 내역","성과지표 비고","추가 성과지표"]];
+  const rows = [["사업연도","프로그램","파트","운영 유형","주관 학과·부서명","재원","담당자","편성액","집행액","잔액","집행률","목표값","실적값","단위","달성률","상태","운영교원·직원","운영 완료 여부","성과·자율지표명","지표 구분","세부요소 / 산출항목","전년도 실적","세부 지출 내역","성과지표 비고","추가 성과지표"]];
   const items = view === "funding" ? fundingPrograms() : filteredPrograms();
-  for (const p of items) rows.push([p.year,p.name,p.part,p.lead,p.org,p.fund,p.owner,p.budget,p.spent,p.budget-p.spent,pct(p.spent,p.budget),p.target,p.actual,p.unit,pct(p.actual,p.target),labels[status(p)],...operationFields.map(field => p[field] ?? ""),
+  for (const p of items) rows.push([p.year,p.name,p.part,p.lead,p.org,p.fund,p.owner,p.budget,p.spent,p.budget-p.spent,pct(p.spent,p.budget),p.target,p.actual,p.unit,pct(p.actual,p.target),labels[status(p)],
     (p.teachers ?? []).map(t => t.name + " (" + teacherLabel(t.type) + (t.affiliation ? " · " + affiliationLabel(t.type) + " " + t.affiliation : "") + ")").join(" / "), completionLabels[completionStatus(p)], p.indicator ?? "", p.indicatorCategory ?? "", p.indicatorDetail ?? "", p.priorActual ?? "",
     (p.expenses ?? []).map(e => e.name + " (" + e.amount + "원)").join(" / "),
     p.indicatorNote ?? "",
@@ -601,14 +595,16 @@ function downloadCsv(rows, filename) {
 function operationFaculty(record) {
   return record.facultyMembers ?? (record.faculty ? [{ name: record.faculty, type: record.facultyType }] : []);
 }
+function displayedOperationKinds(record) {
+  return operationKinds(record).filter(kind => kind !== "application" && kind !== "session");
+}
 function operationCsvRows() {
-  const rows = [["사업연도", "파트", "프로그램", "날짜", "유형", "항목·회차", "지출액(원)", "이수인원(명)", "이수·운영시간(시간)", "신청인원(명)", "신청 운영시간(시간)", "성과지표", "단위", "추가 달성값", "학과명", "운영교수", "교원 유형", "지출 항목별 금액"]];
+  const rows = [["사업연도", "파트", "프로그램", "날짜", "유형", "항목·회차", "지출액(원)", "성과지표", "단위", "추가 달성값", "학과명", "운영교수", "교원 유형", "지출 항목별 금액"]];
   for (const program of operatingPrograms()) {
-    for (const record of programOperations(program.id)) {
+    for (const record of programOperations(program.id).filter(record => displayedOperationKinds(record).length)) {
       const expense = hasOperation(record, "expense");
-      rows.push([program.year, program.part, program.name, record.date, operationKinds(record).map(operationTypeLabel).join(" · "),
-        record.label, expense ? record.amount : "", record.people ?? "", record.hours ?? "",
-        record.applicants ?? "", record.requestedHours ?? "", operationAchievements(record).map(i => i.indicatorName).join(" / "),
+      rows.push([program.year, program.part, program.name, record.date, displayedOperationKinds(record).map(operationTypeLabel).join(" · "),
+        record.label, expense ? record.amount : "", operationAchievements(record).map(i => i.indicatorName).join(" / "),
         operationAchievements(record).map(i => i.unit).join(" / "), operationAchievements(record).map(i => i.value).join(" / "),
         record.department ?? "", operationFaculty(record).map(member => member.name).join(" / "),
         operationFaculty(record).map(member => member.type ? teacherLabel(member.type) : "—").join(" / "),
@@ -677,7 +673,7 @@ function renderOperations() {
   const totals = visible.map(programTotals);
   $("operationNotice").textContent = window.ctlSheetWritable ? "새 기록은 연결된 구글 시트에 저장됩니다. 기존 기록은 시트에서 확인할 수 있습니다." : !local ? "건별 운영 기록은 브라우저 또는 호환되는 구글 시트에 저장할 수 있습니다." :
     !programs.length ? "프로그램 관리에서 프로그램을 먼저 등록해 주세요." :
-    "이수인원은 회차별 연인원으로 집계합니다.";
+    "";
   $("operationOpening").textContent = "";
   $("operationTotals").textContent = totals.length ?
     totals.length + "개 프로그램 · 누적 집행 " + won(sum(totals, "spent")) :
@@ -686,36 +682,27 @@ function renderOperations() {
     <tr><td><button class="edit" type="button" data-filter-operation="${esc(p.id)}">${esc(p.name)}</button></td>
     <td>${p.year || "—"}</td><td>${esc(p.fund)}</td><td>${esc(p.part || "미분류")}</td><td>${esc(p.lead || "—")}</td>
     <td>${won(p.budget)}</td><td>${won(p.spent)}</td><td>${won(p.budget-p.spent)}</td><td>${pct(p.spent,p.budget)}</td>
-    <td class="hint">${operationDetails(p)}</td><td class="hint">${indicatorsFor(p).map(i => esc(i.indicator || "기본 지표") + " " + pct(i.actual,i.target)).join("<br>")}</td>
+    <td class="hint">${indicatorsFor(p).map(i => esc(i.indicator || "기본 지표") + " " + pct(i.actual,i.target)).join("<br>")}</td>
     <td>${completionLabels[completionStatus(p)]}</td></tr>`
-  ).join("") || '<tr><td colspan="12">조건에 맞는 프로그램이 없습니다.</td></tr>';
+  ).join("") || '<tr><td colspan="11">조건에 맞는 프로그램이 없습니다.</td></tr>';
   const names = new Map(visible.map(program => [program.id, program.name]));
-  const records = local ? operationRecords.filter(record => names.has(record.programId)).slice().reverse() : [];
+  const records = local ? operationRecords.filter(record => names.has(record.programId) && displayedOperationKinds(record).length).slice().reverse() : [];
   const groups = Map.groupBy(records, operationGroupKey);
   $("operationRows").innerHTML = [...groups.values()].map(group => {
     const first = group[0];
-    const groupMetrics = [["신청", "applicants", "명"], ["이수", "people", "명"], ["운영", "hours", "시간"]]
-      .filter(([, field]) => group.some(record => record[field] != null))
-      .map(([label, field, unit]) => label + " " + number(group.reduce((total, record) => total + (record[field] ?? 0), 0)) + unit);
-    const heading = hasOperation(first, "programAverage") ? `<tr class="operation-group"><th colspan="10">${esc(names.get(first.programId))} · 부서입력(만족도 및 사후검사)</th></tr>` : first.department ? `<tr class="operation-group"><th colspan="10">
+    const heading = hasOperation(first, "programAverage") ? `<tr class="operation-group"><th colspan="8">${esc(names.get(first.programId))} · 부서입력(만족도 및 사후검사)</th></tr>` : first.department ? `<tr class="operation-group"><th colspan="8">
       ${esc(names.get(first.programId))} · ${esc(first.department)}${operationFaculty(first).length ?
         " · " + operationFaculty(first).map(member => esc(member.name)).join(", ") : ""}
-      <small>${group.length}건 · 집행 ${won(sum(group.filter(record => hasOperation(record, "expense")), "amount"))}${groupMetrics.length ? " · " + groupMetrics.join(" · ") : ""}</small>
+      <small>${group.length}건 · 집행 ${won(sum(group.filter(record => hasOperation(record, "expense")), "amount"))}</small>
       </th></tr>` : "";
     return heading + group.map(record => `
-    <tr><td>${esc(names.get(record.programId))}</td><td>${esc(record.date)}</td><td>${operationKinds(record).map(operationTypeLabel).join(" · ")}</td>
+    <tr><td>${esc(names.get(record.programId))}</td><td>${esc(record.date)}</td><td>${displayedOperationKinds(record).map(operationTypeLabel).join(" · ")}</td>
     <td>${esc(record.label)}${(record.expenseItems ?? []).map(item => "<br><small class=hint>" + esc(item.name) + " " + won(item.amount) + "</small>").join("")}</td><td>${[record.department, ...operationFaculty(record).map(member =>
       member.name + (member.type ? " (" + teacherLabel(member.type) + ")" : ""))].filter(Boolean).map(esc).join("<br>") || "—"}</td><td>${hasOperation(record, "expense") ? won(record.amount) : "—"}</td>
-    <td>${hasOperation(record, "session") ? number(record.people) + "명" : "—"}</td>
-    <td>${hasOperation(record, "session") ? number(record.hours) + "시간" : "—"}</td>
-    <td>${[
-      record.applicants == null ? "" : "신청 " + number(record.applicants) + "명",
-      record.requestedHours == null ? "" : "신청 운영 " + number(record.requestedHours) + "시간",
-      ...operationAchievements(record).map(i => esc(i.indicatorName) + " · " + number(i.value) + " " + esc(i.unit))
-    ].filter(Boolean).join("<br>") || "—"}</td>
+    <td>${operationAchievements(record).map(i => esc(i.indicatorName) + " · " + number(i.value) + " " + esc(i.unit)).join("<br>") || "—"}</td>
     <td><div class="actions"><button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>
     <button class="edit danger" type="button" data-remove-operation="${esc(record.id)}">삭제</button></div></td></tr>`).join("");
-  }).join("") || '<tr><td colspan="10">표시할 운영 기록이 없습니다.</td></tr>';
+  }).join("") || '<tr><td colspan="8">표시할 운영 기록이 없습니다.</td></tr>';
 }
 function operationGroupKey(record) {
   if (hasOperation(record, "programAverage")) return "program-average:" + record.programId;
@@ -816,7 +803,7 @@ $("operationSummary").addEventListener("click", event => {
   if (id) { $("operationProgram").value = id; renderOperations(); }
 });
 function operationTypeLabel(kind) {
-  return { expense: "지출", application: "신청", session: "운영실적", indicator: "성과 달성값", programAverage: "부서입력(만족도 및 사후검사)" }[kind] ?? "";
+  return { expense: "지출", indicator: "성과 달성값", programAverage: "부서입력(만족도 및 사후검사)" }[kind] ?? "";
 }
 function expenseDraft() {
   return [...$("operationExpenseRows").children].map(row => ({
