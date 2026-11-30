@@ -310,6 +310,9 @@
       applyIndicatorRecords(records, activityRows, departmentRows);
       const templateHeaders = values.valueRanges.every(range => range.values?.[0]?.[24] === "프로그램코드");
       const sheetIds = new Map(tabs.sheets.map(({properties}) => [properties.title, properties.sheetId]));
+      const allocationSheetId = sheetIds.get("학과별 예산 배분");
+      window.ctlSheetAllocationUrl = allocationSheetId == null ? "" :
+        "https://docs.google.com/spreadsheets/d/" + bookId + "/edit#gid=" + allocationSheetId;
       window.ctlSheetWritable = templateHeaders &&
         [indicatorTab, "지출·실적", "부서입력"].every(name => sheetIds.has(name));
       writeSheetIds = sheetIds;
