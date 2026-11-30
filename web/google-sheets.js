@@ -555,9 +555,9 @@
     editIndicators = indicatorsFor(program).filter(item => item.indicator);
     Object.entries({ date: record.date, department: overall ? "" : department, item: overall ? "" : item,
       amount: overall ? "" : amount, memo: overall ? amount : memo }).forEach(([field, value]) => {
-      editForm.elements[field].value = value ?? "";
+      editForm.elements.namedItem(field).value = value ?? "";
     });
-    for (const field of ["department", "item", "amount"]) editForm.elements[field].closest("label").hidden = overall;
+    for (const field of ["department", "item", "amount"]) editForm.elements.namedItem(field).closest("label").hidden = overall;
     achievementRows.replaceChildren();
     for (const achievement of record.achievements) addEditAchievement(achievement);
     editError.textContent = "";
