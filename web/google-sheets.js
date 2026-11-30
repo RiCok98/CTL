@@ -4,6 +4,7 @@
   const byId = id => document.getElementById(id);
   const configKey = "ctl-google-sheet-config";
   const tabNames = ["교수파트", "학습파트", "원격파트"];
+  const indicatorTab = "성과지표";
   const labels = ["교원파트", "학습파트", "원격파트"];
   const quoteTab = name => "'" + name.replaceAll("'", "''") + "'";
   let bookId, token, active;
@@ -59,7 +60,18 @@
     return response.json();
   }
 
-  function parseRows(metadata, result) {
+  function parseRows(metadata, result, indicatorRows = []) {
+    const indicatorsByCode = new Map();
+    for (const [rawCode, name, unit, , target, actual, note] of indicatorRows) {
+      const code = String(rawCode ?? "").trim();
+      const indicator = String(name ?? "").trim();
+      if (!code || !indicator) continue;
+      if (!indicatorsByCode.has(code)) indicatorsByCode.set(code, new Map());
+      indicatorsByCode.get(code).set(indicator, {
+        indicator, unit: String(unit ?? ""), target: Number(target) || 0,
+        actual: Number(actual) || 0, indicatorNote: String(note ?? "")
+      });
+    }
     const tabs = metadata.sheets.map(sheet => sheet.properties);
     const links = new Map();
     for (const sheet of metadata.sheets) {
@@ -100,6 +112,10 @@
         const roomId = links.get(title + ":" + row);
         const room = tabs.find(tab => !tabNames.includes(tab.title) &&
           (roomId !== undefined ? tab.sheetId === roomId : tab.title === r[26]));
+        const extraIndicators = [...(indicatorsByCode.get(String(r[24] ?? "").trim())?.values() ?? [])];
+        const primary = !String(r[18] ?? "").trim() ? extraIndicators.shift() : undefined;
+        const matching = extraIndicators.findIndex(item => item.indicator === String(r[18] ?? "").trim());
+        const updatedPrimary = matching >= 0 ? extraIndicators.splice(matching, 1)[0] : primary;
         return [{
           id: "sheet-" + parent.sheetId + "-" + row,
           name: r[1], year: Number(r[0]) || 0, fund: String(r[2] ?? ""), part: labels[partIndex],
@@ -110,6 +126,7 @@
           indicatorCategory: String(r[17] ?? ""), indicator: String(r[18] ?? ""), indicatorDetail: String(r[19] ?? ""),
           unit: String(r[20] ?? ""), priorActual: r[21] === "" || r[21] === undefined ? null : Number(r[21]),
           target: Number(r[22]) || 0, actual: Number(r[23]) || 0,
+          ...updatedPrimary, extraIndicators,
           room, parent, row
         }];
       });
@@ -145,15 +162,20 @@
           metadataQuery.append("ranges", quoteTab(tab.title) + "!AA5:AA" + endRow);
         }
       }
+      const indicatorSheet = tabs.sheets.find(sheet => sheet.properties.title === indicatorTab)?.properties;
+      const indicatorRowCount = indicatorSheet?.gridProperties.rowCount ?? 0;
+      const readIndicators = indicatorRowCount >= 2 && indicatorSheet.gridProperties.columnCount >= 7;
+      if (readIndicators) rangeQuery.append("ranges", quoteTab(indicatorTab) + "!A2:G" + indicatorRowCount);
       const [values, metadata] = await Promise.all([
-        readableParts.length ? googleApi("/values:batchGet", rangeQuery) : { valueRanges: [] },
+        rangeQuery.has("ranges") ? googleApi("/values:batchGet", rangeQuery) : { valueRanges: [] },
         metadataQuery.has("ranges") ? googleApi("", metadataQuery) : { sheets: [] }
       ]);
       const rangesByPart = new Map(readableParts.map((name, index) => [name, values.valueRanges[index]]));
+      const indicatorRows = readIndicators ? values.valueRanges[readableParts.length]?.values : undefined;
       values.valueRanges = tabNames.map(name => rangesByPart.get(name) ?? {});
       const partsMetadata = new Map(metadata.sheets.map(sheet => [sheet.properties.sheetId, sheet.data]));
       tabs.sheets.forEach(sheet => { sheet.data = partsMetadata.get(sheet.properties.sheetId); });
-      records = parseRows(tabs, values);
+      records = parseRows(tabs, values, indicatorRows);
       window.ctlSheetActive = true;
       programs = records;
       storageError = "";
