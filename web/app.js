@@ -247,7 +247,7 @@ function render() {
   ).join("") || '<p class="empty">목표 미달 프로그램이 없습니다.</p>';
   $("count").textContent = "· " + items.length + "개";
   $("rows").innerHTML = items.map(p =>
-    `<tr><td><button class="edit" type="button" data-edit="${esc(p.id)}">${esc(p.name)}</button><br><small class="hint">${p.year}${p.owner ? " · " + esc(p.owner) : ""}${p.local ? " · 로컬" : ""}</small>${view === "programs" && !shared && !window.ctlSheetActive ? `<br><button type="button" class="edit hint" data-program-operations="${esc(p.id)}">운영 기록 열기</button>` : ""}</td><td>${esc(p.part || "미분류")}</td><td>${esc(p.lead || "미분류")}${p.org ? "<br><small class=hint>" + esc(p.org) + "</small>" : ""}</td><td>${esc(p.fund)}</td><td>${won(p.budget)}</td><td>${won(p.spent)}<br><small class="hint">잔액 ${won(p.budget - p.spent)}</small>${p.expenses?.length ? "<br><small class=hint>세부 " + p.expenses.length + "건</small>" : ""}</td><td>${pct(p.spent,p.budget)}</td><td>${indicatorsFor(p).map((indicator, index) =>
+    `<tr><td><button class="edit" type="button" data-edit="${esc(p.id)}">${esc(p.name)}</button><br><small class="hint">${p.year}${p.owner ? " · " + esc(p.owner) : ""}${p.local ? " · 로컬" : ""}</small>${view === "programs" && !shared && !window.ctlSheetActive ? `<br><button type="button" class="edit hint" data-program-operations="${esc(p.id)}">운영 기록 열기</button>` : ""}</td><td>${esc(p.part || "미분류")}</td><td>${esc(p.lead || "미분류")}${p.org ? "<br><small class=hint>" + esc(p.org) + "</small>" : ""}</td><td>${esc(p.fund)}</td><td>${won(p.budget)}</td><td>${displayAllocation(programAllocationTotal(p))}</td><td>${won(p.spent)}<br><small class="hint">잔액 ${won(p.budget - p.spent)}</small>${p.expenses?.length ? "<br><small class=hint>세부 " + p.expenses.length + "건</small>" : ""}</td><td>${pct(p.spent,p.budget)}</td><td>${indicatorsFor(p).map((indicator, index) =>
       "<div><b>" + esc(indicator.indicator || "지표 " + (index + 1)) + "</b><br><small class=hint>전년도 " +
       (indicator.priorActual == null ? "—" : number(indicator.priorActual)) + "</small><br>목표 " +
       number(indicator.target) + " / 달성 " + number(indicator.actual) + " " + esc(indicator.unit) +
@@ -255,10 +255,12 @@ function render() {
     ).join("")}</td><td>${indicatorsFor(p).map((indicator, index) =>
       "<div>" + (indicatorsFor(p).length > 1 ? esc(indicator.indicator || "지표 " + (index + 1)) + " · " : "") +
       pct(indicator.actual, indicator.target) + "</div>").join("")}</td><td><span class="status ${status(p)}">${labels[status(p)]}</span><br><small class="hint">운영 상태: ${completionLabels[completionStatus(p)]}</small></td><td>${(p.teachers ?? []).map(t => esc(t.name) + " <small class=hint>(" + esc(teacherLabel(t.type)) + (t.affiliation ? " · " + esc(t.affiliation) : "") + ")</small>").join("<br>") || "—"}</td></tr>`
-  ).join("") || '<tr><td colspan="11">조건에 맞는 프로그램이 없습니다.</td></tr>';
-  $("fundRows").innerHTML = groups(fundingPrograms()).map(g =>
-    `<tr><td><button class="edit" data-fund="${esc(g.fund)}">${esc(g.fund)}</button></td><td>${g.items.length}개</td><td>${won(g.budget)}</td><td>${won(g.spent)}</td><td>${won(g.budget-g.spent)}</td><td>${pct(g.spent,g.budget)}</td><td>${g.reached} / ${g.tracked}개</td></tr>`
-  ).join("") || '<tr><td colspan="7">등록된 프로그램이 없습니다.</td></tr>';
+  ).join("") || '<tr><td colspan="12">조건에 맞는 프로그램이 없습니다.</td></tr>';
+  $("fundRows").innerHTML = groups(fundingPrograms()).map(g => {
+    const allocations = g.items.map(programAllocationTotal).filter(amount => amount != null);
+    const allocated = allocations.length ? allocations.reduce((total, amount) => total + amount, 0) : null;
+    return `<tr><td><button class="edit" data-fund="${esc(g.fund)}">${esc(g.fund)}</button></td><td>${g.items.length}개</td><td>${won(g.budget)}</td><td>${displayAllocation(allocated)}</td><td>${won(g.spent)}</td><td>${won(g.budget-g.spent)}</td><td>${pct(g.spent,g.budget)}</td><td>${g.reached} / ${g.tracked}개</td></tr>`;
+  }).join("") || '<tr><td colspan="8">등록된 프로그램이 없습니다.</td></tr>';
 }
 function setView(next) {
   view = next;
@@ -680,6 +682,14 @@ function departmentBudgetRows(program, allocations, records) {
   }
   return [...departments.values()].sort((a, b) => a.name.localeCompare(b.name, "ko"));
 }
+function programAllocationTotal(program) {
+  if (program.lead !== "학과주도" || !window.ctlSheetActive || !program.code) return null;
+  const rows = departmentBudgetRows(program, window.ctlSheetAllocations ?? [], []);
+  return rows.reduce((total, row) => total + (row.allocated ?? 0), 0);
+}
+function displayAllocation(total) {
+  return total == null ? "—" : won(total);
+}
 function openDepartmentBudget(program, name = "", amount = null) {
   const dialog = document.createElement("dialog");
   dialog.setAttribute("aria-label", "학과별 배정액");
@@ -757,10 +767,10 @@ function renderOperations() {
   $("operationSummary").innerHTML = totals.map(p => `
     <tr><td><button class="edit" type="button" data-filter-operation="${esc(p.id)}">${esc(p.name)}</button></td>
     <td>${p.year || "—"}</td><td>${esc(p.fund)}</td><td>${esc(p.part || "미분류")}</td><td>${esc(p.lead || "—")}</td>
-    <td>${won(p.budget)}</td><td>${won(p.spent)}</td><td>${won(p.budget-p.spent)}</td><td>${pct(p.spent,p.budget)}</td>
+    <td>${won(p.budget)}</td><td>${displayAllocation(programAllocationTotal(p))}</td><td>${won(p.spent)}</td><td>${won(p.budget-p.spent)}</td><td>${pct(p.spent,p.budget)}</td>
     <td class="hint">${indicatorsFor(p).map(i => esc(i.indicator || "기본 지표") + " " + pct(i.actual,i.target)).join("<br>")}</td>
     <td>${completionLabels[completionStatus(p)]}</td></tr>`
-  ).join("") || '<tr><td colspan="11">조건에 맞는 프로그램이 없습니다.</td></tr>';
+  ).join("") || '<tr><td colspan="12">조건에 맞는 프로그램이 없습니다.</td></tr>';
   const names = new Map(visible.map(program => [program.id, program.name]));
   const source = window.ctlSheetActive ? window.ctlSheetOperationRecords ?? [] : local ? operationRecords : [];
   const academic = visible.filter(program => program.lead === "학과주도");
