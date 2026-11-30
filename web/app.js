@@ -216,15 +216,38 @@ function renderBudgetDashboard(items, comparison, budget, spent, reached, tracke
       <div class="track" aria-hidden="true"><div class="fill" style="width:${part.budget > 0
         ? Math.max(0, Math.min(100, part.spent / part.budget * 100)) : 0}%"></div></div>
       <small>집행 ${won(part.spent)} / 편성 ${won(part.budget)}</small></div>`).join("")}</div>`;
-  const breakdown = partTotals(items);
   const cards = [
-    ["총 편성액", budget, part => part.budget],
-    ["누적 집행액", spent, part => part.spent],
-    ["집행 잔액", budget - spent, part => part.budget - part.spent]
+    ["프로그램", number(items.length) + "개", new Set(items.map(p => p.fund)).size + "개 재원"],
+    ["총 편성액", won(budget), "잔액 " + won(budget - spent)],
+    ["예산 집행률", pct(spent, budget), "집행액 " + won(spent)],
+    ["목표 달성 프로그램", pct(reached, tracked), tracked ? reached + "개 달성 / " + tracked + "개 목표 설정" : "목표 설정 프로그램 없음"]
   ];
-  $("stats").innerHTML = cards.map(([label, value, field]) => `<article class="card">
-    <h2>${label}</h2><strong>${won(value)}</strong><dl>${breakdown.map(part => `<div>
-    <dt>${esc(part.part)}</dt><dd>${won(field(part))}</dd></div>`).join("")}</dl></article>`).join("");
+  $("stats").innerHTML = cards.map(([label, value, detail]) => `<article class="card">
+    <h2>${label}</h2><strong>${value}</strong><small>${detail}</small></article>`).join("");
+}
+const dashboardPillGroups = [["fund", "사업재원"], ["part", "파트"], ["completionFilter", "완료 여부"]];
+function renderDashboardPills(toolbar) {
+  let pills = $("dashboardPills");
+  if (!pills) {
+    pills = document.createElement("div");
+    pills.id = "dashboardPills";
+    toolbar.prepend(pills);
+    pills.addEventListener("click", event => {
+      const button = event.target.closest("button[data-filter]");
+      if (!button) return;
+      const select = $(button.dataset.filter);
+      select.value = button.dataset.value;
+      render();
+      pills.querySelector(`button[data-filter="${button.dataset.filter}"][aria-pressed=true]`)?.focus();
+    });
+  }
+  pills.innerHTML = dashboardPillGroups.map(([id, label]) => {
+    const select = $(id);
+    return `<div class="dashboard-pill-row" role="group" aria-label="${label}">
+      <strong>${label}</strong><div class="dashboard-pill-options">${[...select.options].map(option =>
+        `<button type="button" data-filter="${id}" data-value="${esc(option.value)}"
+          aria-pressed="${select.value === option.value}">${esc(option.textContent)}</button>`).join("")}</div></div>`;
+  }).join("");
 }
 function render() {
   const dashboard = view === "dashboard";
@@ -267,7 +290,10 @@ function render() {
   const spent = sum(items, "spent");
   const tracked = items.filter(p => targetsFor(p).length);
   const reached = tracked.filter(p => status(p) === "ok").length;
-  if (dashboard) renderBudgetDashboard(items, comparison, budget, spent, reached, tracked.length);
+  if (dashboard) {
+    if (toolbar) renderDashboardPills(toolbar);
+    renderBudgetDashboard(items, comparison, budget, spent, reached, tracked.length);
+  }
   $("fundBars").innerHTML = groups(items).map(g =>
     `<div><div class="barlabel"><b>${esc(g.fund)}</b><span>${won(g.spent)} / ${won(g.budget)} · ${pct(g.spent, g.budget)}</span></div><div class="track"><div class="fill" style="width:${g.budget ? Math.min(100, g.spent / g.budget * 100) : 0}%"></div></div></div>`
   ).join("") || '<p class="empty">표시할 재원이 없습니다.</p>';
