@@ -40,6 +40,9 @@
 <div class="fields">
 <label class="wide">프로그램<select id="operationEntryProgram" required></select></label>
 <label id="operationDepartment" class="wide" hidden>학과명<input name="department" maxlength="80" disabled></label>
+<label id="operationAllocation" class="wide" hidden>학과 배정액 (선택)
+<input name="allocationAmount" type="number" min="0" step="1" inputmode="numeric" placeholder="원" aria-describedby="operationAllocationHint" disabled>
+<small id="operationAllocationHint" class="hint">학과 전체 배정액입니다. 비워두면 기존 금액을 유지합니다.</small></label>
 <fieldset id="operationFacultyGroup" class="wide detail-section" hidden disabled>
 <legend>운영교원</legend>
 <div id="operationFacultyRows"></div>
