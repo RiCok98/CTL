@@ -197,6 +197,7 @@ function renderDashboardDetails(items, comparison) {
 function render() {
   $("add").hidden = !["programs", "operations"].includes(view) || (window.ctlSheetActive && !window.ctlSheetWritable) ||
     (view === "operations" && shared && !window.ctlSheetWritable);
+  if (window.ctlSheetReconnect || window.ctlSheetActive) $("add").disabled = false;
   $("add").textContent = view === "operations" ? "＋ 지출·실적 등록" : "＋ 프로그램 등록";
   $("export").hidden = !["programs", "operations"].includes(view);
   $("export").textContent = view === "operations" ? "운영 기록 CSV 내보내기" : "CSV 내보내기";
@@ -357,6 +358,7 @@ function openEdit(id) {
   $("dialogTitle").textContent = editing ? "프로그램 수정" : "프로그램 등록";
   $("remove").hidden = !editing;
   $("formError").hidden = true;
+  $("programReconnect").hidden = !window.ctlSheetReconnect || !!window.ctlSheetActive;
   $("dialog").showModal();
 }
 function setFormError(message) {
@@ -408,7 +410,7 @@ async function persist(record, deleted = false) {
     $("dialog").close();
     return true;
   } catch (error) {
-    setFormError(shared || window.ctlSheetActive ? error.message || "공유 저장에 실패했습니다." : "브라우저에 저장할 수 없습니다.");
+    setFormError(shared || window.ctlSheetActive || window.ctlSheetReconnect ? error.message || "공유 저장에 실패했습니다." : "브라우저에 저장할 수 없습니다.");
     return false;
   } finally {
     saving = false;
@@ -427,6 +429,11 @@ function parseIndicatorNumber(value) {
 }
 $("form").addEventListener("submit", async event => {
   event.preventDefault();
+  if (window.ctlSheetReconnect && !window.ctlSheetActive) {
+    setFormError("입력한 내용은 그대로 유지됩니다. Google 계정을 연결한 뒤 다시 저장하세요.");
+    $("programReconnect").hidden = false;
+    return;
+  }
   const p = Object.fromEntries([...new FormData(event.currentTarget)].map(([key, value]) => [key, value.trim()]));
   if (!p.name || !p.fund || !p.unit || !p.owner || !parts.includes(p.part) || !leads.includes(p.lead)) {
     setFormError("프로그램명, 재원, 성과 단위, 담당자, 파트와 운영 유형을 입력하세요.");
@@ -500,13 +507,14 @@ $("remove").onclick = async () => {
   if (editing && confirm(editing.name + " 프로그램을 삭제할까요?") &&
       await persist(editing, true)) render();
 };
+$("programReconnect").onclick = () => $("sheetsOpen").click();
 $("add").onclick = () => {
-  if (window.ctlSheetReconnect && !window.ctlSheetActive) {
-    $("sheetsOpen").click();
-    return;
-  }
   if (view !== "operations") {
     openEdit();
+    return;
+  }
+  if (window.ctlSheetReconnect && !window.ctlSheetActive) {
+    $("sheetsOpen").click();
     return;
   }
   if (!window.ctlSheetWritable && (shared || window.ctlSheetActive)) return;
