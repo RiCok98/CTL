@@ -120,7 +120,29 @@
           sheetIds.get(tab) + "&range=A" + (index + 2)
       }];
     });
-    return [...entries(activityRows, "지출·실적", false), ...entries(departmentRows, "부서입력", true)]
+    const grouped = [];
+    const keyFor = record => {
+      const memo = record.sheetOperation.original[7];
+      return memo ? JSON.stringify([record.programId, record.date, record.department, memo]) : null;
+    };
+    for (const record of entries(activityRows, "지출·실적", false)) {
+      const last = grouped.at(-1);
+      const key = keyFor(record);
+      const source = record.sheetOperation;
+      const prior = last?.sheetOperation;
+      const repeatedMetric = last?.achievements.some(item =>
+        record.achievements.some(other => other.indicatorName === item.indicatorName));
+      if (key && last && key === keyFor(last) && !repeatedMetric &&
+          source.rowIndex === (prior.lastRowIndex ?? prior.rowIndex) + 1) {
+        (prior.linkedRows ??= []).push(source.original);
+        prior.lastRowIndex = source.rowIndex;
+        last.kinds = [...new Set([...last.kinds, ...record.kinds])];
+        last.amount += record.amount;
+        last.expenseItems.push(...record.expenseItems);
+        last.achievements.push(...record.achievements);
+      } else grouped.push(record);
+    }
+    return [...grouped, ...entries(departmentRows, "부서입력", true)]
       .sort((a, b) => a.date.localeCompare(b.date));
   }
 
@@ -496,14 +518,17 @@
   };
 
   window.ctlSheetUpdateOperation = async (record, draft) => {
-    const { tab, rowIndex, original, department: overall } = record.sheetOperation;
+    const { tab, rowIndex, original, linkedRows = [], department: overall } = record.sheetOperation;
+    const originals = [original, ...linkedRows];
     const row = rowIndex + 1;
     const end = overall ? "E" : "H";
-    const range = encodeURIComponent(quoteTab(tab) + "!A" + row + ":" + end + row);
+    const range = encodeURIComponent(quoteTab(tab) + "!A" + row + ":" + end + (row + linkedRows.length));
     const result = await googleApi("/values/" + range, { valueRenderOption: "UNFORMATTED_VALUE" });
-    const current = result.values?.[0] ?? [];
-    if (Array.from({ length: overall ? 5 : 8 }, (_, index) =>
-      (current[index] ?? "") !== (original[index] ?? "")).some(Boolean)) {
+    if (originals.some((saved, offset) => {
+      const current = result.values?.[offset] ?? [];
+      return Array.from({ length: overall ? 5 : 8 }, (_, index) =>
+        (current[index] ?? "") !== (saved[index] ?? "")).some(Boolean);
+    })) {
       throw new Error("시트의 해당 행이 변경됐습니다. 최신 기록을 불러온 뒤 다시 수정하세요.");
     }
     const date = typeof original[0] === "number"
@@ -523,17 +548,33 @@
         throw new Error("부서입력에 이미 등록된 지표가 있습니다. 해당 기록에서 수정하세요.");
       }
     }
-    const fields = overall ? [[0, date], [2, first.name], [3, first.value], [4, memo]] :
-      [[0, date], [2, department], [3, expense?.name], [4, expense?.amount], [5, first?.name], [6, first?.value], [7, memo]];
-    const requests = fields.filter(([column, value]) => (original[column] ?? "") !== (value ?? ""))
-      .map(([column, value]) => updateRow(sheetId, rowIndex, column, [value]));
-    const extraRows = [
-      ...additionalExpenses.map(item => [date, original[1], department, item.name, item.amount, null, null, memo]),
-      ...additional.map(item => overall
+    const updated = overall ? [[date, original[1], first.name, first.value, memo]] :
+      [[date, original[1], department, expense?.name, expense?.amount, first?.name, first?.value, memo]];
+    for (const item of additionalExpenses) {
+      updated.push([date, original[1], department, item.name, item.amount, null, null, memo]);
+    }
+    for (const item of additional) {
+      updated.push(overall
         ? [date, original[1], item.name, item.value, memo]
-        : [date, original[1], department, null, null, item.name, item.value, memo])
-    ];
-    if (extraRows.length) requests.push(append(tab, extraRows));
+        : [date, original[1], department, null, null, item.name, item.value, memo]);
+    }
+    const requests = originals.flatMap((saved, offset) =>
+      Array.from({length: overall ? 5 : 8}, (_, column) => {
+        const value = updated[offset]?.[column];
+        return (saved[column] ?? "") === (value ?? "") ? null :
+          updateRow(sheetId, rowIndex + offset, column, [value]);
+      }).filter(Boolean));
+    const extraRows = updated.slice(originals.length);
+    if (extraRows.length && !overall) {
+      const startIndex = rowIndex + originals.length;
+      requests.push({ insertDimension: {
+        range: { sheetId, dimension: "ROWS", startIndex, endIndex: startIndex + extraRows.length },
+        inheritFromBefore: true
+      } });
+      extraRows.forEach((values, offset) => requests.push(updateRow(sheetId, startIndex + offset, 0, values)));
+    } else if (extraRows.length) {
+      requests.push(append(tab, extraRows));
+    }
     if (requests.length) await write(requests);
   };
 
