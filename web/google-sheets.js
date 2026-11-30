@@ -87,6 +87,42 @@
     }
   }
 
+  function readOperationHistory(programs, activityRows, departmentRows, sheetIds) {
+    const byCode = new Map(programs.filter(program => program.code).map(program => [program.code, program]));
+    const entries = (rows, tab, department) => rows.flatMap((row, index) => {
+      const [date, rawCode] = row;
+      const program = byCode.get(String(rawCode ?? "").trim());
+      if (!program) return [];
+      const [, , third, fourth, fifth, sixth, seventh, memo] = row;
+      const amount = department ? null : fifth;
+      const indicatorName = String((department ? third : sixth) ?? "").trim();
+      const value = department ? fourth : seventh;
+      const expense = typeof amount === "number" && Number.isFinite(amount);
+      const achievement = !!indicatorName && typeof value === "number" && Number.isFinite(value);
+      if (!expense && !achievement) return [];
+      const unit = indicatorsFor(program).find(indicator => indicator.indicator === indicatorName)?.unit ?? "";
+      const displayedDate = typeof date === "number"
+        ? new Date((date - 25569) * 86400000).toISOString().slice(0, 10) : String(date ?? "");
+      return [{
+        id: tab + ":" + (index + 2),
+        programId: program.id,
+        date: displayedDate,
+        kinds: department ? ["programAverage"] : [
+          ...(expense ? ["expense"] : []), ...(achievement ? ["indicator"] : [])
+        ],
+        label: String((department ? fifth : memo) || (expense ? fourth : indicatorName) || ""),
+        department: department ? "" : String(third ?? ""),
+        amount: expense ? amount : 0,
+        expenseItems: expense ? [{ name: String(fourth ?? ""), amount }] : [],
+        achievements: achievement ? [{ indicatorName, value, unit }] : [],
+        sheetUrl: "https://docs.google.com/spreadsheets/d/" + bookId + "/edit#gid=" +
+          sheetIds.get(tab) + "&range=A" + (index + 2)
+      }];
+    });
+    return [...entries(activityRows, "지출·실적", false), ...entries(departmentRows, "부서입력", true)]
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }
+
   function parseRows(metadata, result, indicatorRows = []) {
     const indicatorsByCode = new Map();
     for (const [rawCode, name, unit, , target, actual, note] of indicatorRows) {
@@ -193,10 +229,10 @@
       const indicatorRowCount = indicatorSheet?.gridProperties.rowCount ?? 0;
       const readIndicators = indicatorRowCount >= 2 && indicatorSheet.gridProperties.columnCount >= 7;
       if (readIndicators) rangeQuery.append("ranges", quoteTab(indicatorTab) + "!A2:G" + indicatorRowCount);
-      const activityRanges = [["지출·실적", "G", 7], ["부서입력", "D", 4]].map(([name, end, columns]) => {
+      const activityRanges = [["지출·실적", "H", 7], ["부서입력", "E", 4]].map(([name, end, columns]) => {
         const grid = tabs.sheets.find(sheet => sheet.properties.title === name)?.properties.gridProperties;
         if (!grid || grid.rowCount < 2 || grid.columnCount < columns) return false;
-        rangeQuery.append("ranges", quoteTab(name) + "!A2:" + end + Math.min(5000, grid.rowCount));
+        rangeQuery.append("ranges", quoteTab(name) + "!A2:" + (grid.columnCount > columns ? end : String.fromCharCode(64 + columns)) + Math.min(5000, grid.rowCount));
         return true;
       });
       const [values, metadata] = await Promise.all([
@@ -218,6 +254,7 @@
       window.ctlSheetWritable = templateHeaders &&
         [indicatorTab, "지출·실적", "부서입력"].every(name => sheetIds.has(name));
       writeSheetIds = sheetIds;
+      window.ctlSheetOperationRecords = readOperationHistory(records, activityRows, departmentRows, sheetIds);
       window.ctlSheetActive = true;
       programs = records;
       storageError = "";
