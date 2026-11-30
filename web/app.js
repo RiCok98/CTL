@@ -195,7 +195,47 @@ function renderDashboardDetails(items, comparison) {
       </div></article>`;
   }).join("");
 }
+function renderBudgetDashboard(items, comparison, budget, spent, reached, tracked) {
+  const hero = $("budgetHero");
+  if (!hero) return;
+  const partTotals = list => parts.map(part => {
+    const programs = list.filter(program => program.part === part);
+    return { part, budget: sum(programs, "budget"), spent: sum(programs, "spent"),
+      count: programs.length, done: programs.filter(program => completionStatus(program) === "done").length };
+  });
+  const selections = [$("year").value, $("fund").value, $("part").value].filter(Boolean);
+  hero.innerHTML = `<div class="budget-hero-total">
+    <span class="budget-context">${esc(selections.join(" · ") || "전체 프로그램")}</span>
+    <h2>예산 집행률</h2><strong>${pct(spent, budget)}</strong>
+    <p>편성액 ${won(budget)} 중 ${won(spent)} 집행</p>
+    <div class="budget-hero-meta"><span>프로그램 ${number(items.length)}개</span>
+      <span>목표 달성 ${reached} / ${tracked}개</span></div></div>
+    <div class="budget-hero-parts"><h2>파트별 집행 현황</h2>
+    ${partTotals(comparison).map(part => `<div><div class="barlabel"><b>${esc(part.part)}</b>
+      <span>완료 ${part.done} / ${part.count}건 · <strong>${pct(part.spent, part.budget)}</strong></span></div>
+      <div class="track" aria-hidden="true"><div class="fill" style="width:${part.budget > 0
+        ? Math.max(0, Math.min(100, part.spent / part.budget * 100)) : 0}%"></div></div>
+      <small>집행 ${won(part.spent)} / 편성 ${won(part.budget)}</small></div>`).join("")}</div>`;
+  const breakdown = partTotals(items);
+  const cards = [
+    ["총 편성액", budget, part => part.budget],
+    ["누적 집행액", spent, part => part.spent],
+    ["집행 잔액", budget - spent, part => part.budget - part.spent]
+  ];
+  $("stats").innerHTML = cards.map(([label, value, field]) => `<article class="card">
+    <h2>${label}</h2><strong>${won(value)}</strong><dl>${breakdown.map(part => `<div>
+    <dt>${esc(part.part)}</dt><dd>${won(field(part))}</dd></div>`).join("")}</dl></article>`).join("");
+}
 function render() {
+  const dashboard = view === "dashboard";
+  const toolbar = $("dashboardFilters");
+  const filters = $("programFilters");
+  if (toolbar && filters) {
+    toolbar.hidden = !dashboard;
+    $("budgetHero").hidden = !dashboard;
+    const destination = dashboard ? toolbar : $("programPanel").querySelector(".row");
+    if (filters.parentElement !== destination) destination.append(filters);
+  }
   $("add").hidden = view !== "programs" && (view !== "operations" ||
     ((window.ctlSheetActive || shared) && !window.ctlSheetWritable));
   $("add").disabled = false;
@@ -227,15 +267,7 @@ function render() {
   const spent = sum(items, "spent");
   const tracked = items.filter(p => targetsFor(p).length);
   const reached = tracked.filter(p => status(p) === "ok").length;
-  const cards = [
-    ["▤", "프로그램", number(items.length) + "개", new Set(items.map(p => p.fund)).size + "개 재원"],
-    ["₩", "총 편성액", won(budget), "잔액 " + won(budget - spent)],
-    ["↗", "예산 집행률", pct(spent, budget), "집행액 " + won(spent)],
-    ["◎", "목표 달성 프로그램", pct(reached, tracked.length), tracked.length ? reached + "개 달성 / " + tracked.length + "개 목표 설정" : "목표 설정 프로그램 없음"]
-  ];
-  $("stats").innerHTML = cards.map(([icon, label, value, detail]) =>
-    `<article class="card"><span class="symbol" aria-hidden="true">${icon}</span><p>${label}</p><strong>${value}</strong><small>${detail}</small></article>`
-  ).join("");
+  if (dashboard) renderBudgetDashboard(items, comparison, budget, spent, reached, tracked.length);
   $("fundBars").innerHTML = groups(items).map(g =>
     `<div><div class="barlabel"><b>${esc(g.fund)}</b><span>${won(g.spent)} / ${won(g.budget)} · ${pct(g.spent, g.budget)}</span></div><div class="track"><div class="fill" style="width:${g.budget ? Math.min(100, g.spent / g.budget * 100) : 0}%"></div></div></div>`
   ).join("") || '<p class="empty">표시할 재원이 없습니다.</p>';
