@@ -831,6 +831,7 @@ function openOperationEntry(record) {
   editingOperation = record;
   const form = $("operationForm");
   form.reset();
+  if (form.elements.allocationAmount) delete form.elements.allocationAmount.dataset.departmentKey;
   $("operationDialogTitle").textContent = record ? "지출·실적 수정" : "지출·실적 등록";
   $("operationFacultyRows").replaceChildren();
   for (const member of operationFaculty(record ?? {})) addOperationFaculty(member);
@@ -852,6 +853,9 @@ function openOperationEntry(record) {
       form.elements[field].value = record[field] ?? "";
     }
     for (const input of form.querySelectorAll('[name="kind"]')) input.checked = hasOperation(record, input.value);
+  }
+  if (!record && canSetOperationAllocation(programs.find(program => program.id === select.value))) {
+    form.querySelector('[value="expense"]').checked = false;
   }
   $("operationError").textContent = "";
   updateOperationEntry();
@@ -885,14 +889,34 @@ function addAchievementRow(previous = {}) {
   return row;
 }
 $("operationAchievementAdd").onclick = () => addAchievementRow().querySelector("select").focus();
+function canSetOperationAllocation(program) {
+  return program?.lead === "학과주도" && !!program.code && window.ctlSheetWritable &&
+    typeof window.ctlSheetSaveAllocation === "function";
+}
+function updateOperationAllocationAmount() {
+  const form = $("operationForm");
+  const field = form.elements.allocationAmount;
+  if (!field || field.disabled) return;
+  const program = programs.find(item => item.id === $("operationEntryProgram").value);
+  const department = departmentBudgetKey(form.elements.department.value);
+  const key = JSON.stringify([program?.id, department]);
+  if (field.dataset.departmentKey === key) return;
+  field.dataset.departmentKey = key;
+  const match = departmentBudgetRows(program, window.ctlSheetAllocations ?? [], [])
+    .find(item => departmentBudgetKey(item.name) === department);
+  field.value = match?.allocated ?? "";
+}
 function updateOperationEntry() {
   const program = programs.find(item => item.id === $("operationEntryProgram").value);
   const academic = program?.lead === "학과주도" && !operationTypesSelected().includes("programAverage");
   const allocation = $("operationAllocation");
   if (allocation) {
-    const enabled = academic && !!program.code && window.ctlSheetWritable && !!window.ctlSheetSaveAllocation;
+    const enabled = academic && canSetOperationAllocation(program);
+    const field = allocation.querySelector("input");
     allocation.hidden = !enabled;
-    allocation.querySelector("input").disabled = !enabled;
+    field.disabled = !enabled;
+    field.required = enabled;
+    updateOperationAllocationAmount();
   }
   $("operationDepartment").hidden = !academic;
   $("operationDepartment").querySelector("input").disabled = !academic;
@@ -917,7 +941,13 @@ function addOperationFaculty(member = {}) {
 }
 $("operationFacultyAdd").onclick = () => addOperationFaculty().querySelector("input").focus();
 $("operationClose").onclick = () => $("operationDialog").close();
-$("operationEntryProgram").addEventListener("change", updateOperationEntry);
+$("operationEntryProgram").addEventListener("change", () => {
+  const program = programs.find(item => item.id === $("operationEntryProgram").value);
+  $("operationForm").querySelector('[value="expense"]').checked = !canSetOperationAllocation(program) &&
+    !operationTypesSelected().includes("programAverage");
+  updateOperationEntry();
+});
+$("operationForm").elements.department.addEventListener("input", updateOperationAllocationAmount);
 $("operationSummary").addEventListener("click", event => {
   const id = event.target.closest("[data-filter-operation]")?.dataset.filterOperation;
   if (id) { $("operationProgram").value = id; renderOperations(); }
@@ -955,6 +985,9 @@ function setOperationFields() {
   const kinds = operationTypesSelected();
   const overall = kinds.includes("programAverage");
   const needsAchievement = kinds.includes("indicator") || overall;
+  const form = $("operationForm");
+  form.elements.date.required = kinds.length > 0;
+  $("operationFacultyGroup").hidden = $("operationFacultyGroup").disabled = $("operationDepartment").hidden || !kinds.length;
   $("operationAmount").hidden = $("operationAmount").disabled = !kinds.includes("expense");
   $("operationIndicatorField").hidden = $("operationIndicatorField").disabled = !needsAchievement;
   $("achievementHeading").textContent = "성과 달성값";
@@ -1007,8 +1040,16 @@ $("operationForm").addEventListener("submit", async event => {
   const old = editingOperation;
   const retained = old ? operationKinds(old).filter(kind => kind === "application" || kind === "session") : [];
   const overall = kinds.includes("programAverage");
-  if (!kinds.length && !retained.length) return fail("기록 유형을 하나 이상 선택하세요.");
-  if (!date) return fail("날짜를 입력하세요.");
+  const department = String(data.get("department") ?? "").trim();
+  const needsAllocation = !overall && canSetOperationAllocation(program);
+  const allocationText = data.get("allocationAmount");
+  const allocation = needsAllocation && allocationText !== "" && allocationText != null ? Number(allocationText) : null;
+  if (needsAllocation && (!department || !Number.isSafeInteger(allocation) || allocation < 0)) {
+    return fail("학과명과 0 이상의 원 단위 배정액을 입력하세요.");
+  }
+  const allocationOnly = !old && !kinds.length && needsAllocation;
+  if (!kinds.length && !retained.length && !allocationOnly) return fail("기록 유형을 하나 이상 선택하세요.");
+  if (!allocationOnly && !date) return fail("날짜를 입력하세요.");
   if (overall && kinds.length !== 1) return fail("‘부서입력(만족도 및 사후검사)’은 별도 기록으로 저장하세요.");
   for (const field of ["people", "hours", "applicants", "requestedHours"]) {
     if (old?.[field] != null) details[field] = old[field];
@@ -1034,9 +1075,8 @@ $("operationForm").addEventListener("submit", async event => {
       details.achievements.push({ ...indicator, value });
     }
   }
-  const department = String(data.get("department") ?? "").trim();
   const academic = program.lead === "학과주도" && !overall;
-  const facultyMembers = academic ? [...$("operationFacultyRows").children].map(row => ({
+  const facultyMembers = academic && !allocationOnly ? [...$("operationFacultyRows").children].map(row => ({
     name: row.querySelector(".operation-faculty-name").value.trim(),
     type: row.querySelector(".operation-faculty-type").value
   })) : [];
@@ -1044,23 +1084,22 @@ $("operationForm").addEventListener("submit", async event => {
     $("operationError").textContent = "학과명을 입력하고, 추가한 운영교원마다 이름과 유형을 입력하세요.";
     return;
   }
-  const allocationText = data.get("allocationAmount");
-  const allocation = allocationText == null || allocationText === "" ? null : Number(allocationText);
-  if (allocation != null && (!Number.isSafeInteger(allocation) || allocation < 0)) {
-    return fail("학과 배정액은 0 이상의 원 단위 정수로 입력하세요.");
-  }
   const previous = editingOperation;
-  const record = { id: previous?.id ?? crypto.randomUUID(), programId, kinds: [...kinds, ...retained], date, label, ...details,
+  const record = allocationOnly ? null : { id: previous?.id ?? crypto.randomUUID(), programId, kinds: [...kinds, ...retained], date, label, ...details,
     ...(academic ? { department, facultyMembers } : {}) };
   if (window.ctlSheetWritable) {
     const submit = event.currentTarget.querySelector('button[type="submit"]');
     if (submit.disabled) return;
     submit.disabled = true;
     try {
-      if (previous?.sheetOperation) await window.ctlSheetUpdateOperation(previous, record, allocation);
-      else await window.ctlSheetSaveOperation(program, record, allocation);
+      const current = needsAllocation ? departmentBudgetRows(program, window.ctlSheetAllocations ?? [], [])
+        .find(item => departmentBudgetKey(item.name) === departmentBudgetKey(department))?.allocated : null;
+      const changed = allocation === current ? null : allocation;
+      if (allocationOnly) await window.ctlSheetSaveAllocation(program, department, allocation);
+      else if (previous?.sheetOperation) await window.ctlSheetUpdateOperation(previous, record, changed);
+      else await window.ctlSheetSaveOperation(program, record, changed);
       $("operationDialog").close();
-      $("operationNotice").textContent = "구글 시트에 기록을 저장했습니다.";
+      $("operationNotice").textContent = allocationOnly ? "학과 배정액을 저장했습니다." : "구글 시트에 기록을 저장했습니다.";
     } catch (error) {
       fail(error.message);
     } finally {
