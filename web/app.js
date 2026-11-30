@@ -703,61 +703,20 @@ function displayAllocation(total, budget) {
   if (total == null) return "—";
   return won(total) + (budget > 0 ? `<br><small class="hint">배정률 ${pct(total, budget)}</small>` : "");
 }
-function openDepartmentBudget(program, name = "", amount = null, semester = "") {
-  const dialog = document.createElement("dialog");
-  dialog.setAttribute("aria-label", "학과별 배정액");
-  dialog.innerHTML = `<form><div class="row"><h2>학과별 배정액</h2>
-    <button class="secondary" type="button" aria-label="닫기">✕</button></div>
-    <p class="hint"></p><div class="fields">
-    <label>학과명<input name="department" required maxlength="100"></label>
-    ${program.allocationMode === "학기별" ? '<label>학기<select name="semester" required><option value="">선택</option><option>1학기</option><option>2학기</option></select></label>' : ""}
-    <label>배정액 (원)<input name="amount" type="number" min="0" step="1" required></label></div>
-    <p class="notice" role="alert"></p><button class="primary" type="submit">저장</button></form>`;
-  const form = dialog.querySelector("form");
-  const submit = form.querySelector('[type="submit"]');
-  form.querySelector(".hint").textContent = program.name;
-  form.elements.department.value = name;
-  form.elements.department.readOnly = !!name;
-  form.elements.amount.value = amount ?? "";
-  if (form.elements.semester) form.elements.semester.value = semester;
-  form.querySelector('[type="button"]').onclick = () => { if (!submit.disabled) dialog.close(); };
-  dialog.addEventListener("close", () => dialog.remove());
-  dialog.addEventListener("cancel", event => { if (submit.disabled) event.preventDefault(); });
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (submit.disabled) return;
-    const department = form.elements.department.value.trim();
-    const allocated = form.elements.amount.valueAsNumber;
-    const error = form.querySelector('[role="alert"]');
-    if (!department || !Number.isSafeInteger(allocated) || allocated < 0) {
-      error.textContent = "학과명과 원 단위 배정액을 확인하세요.";
-      return;
-    }
-    submit.disabled = true;
-    try {
-      await window.ctlSheetSaveAllocation(program, department, allocated, form.elements.semester?.value ?? "");
-      dialog.close();
-      $("operationNotice").textContent = "학과별 배정액을 구글 시트에 저장했습니다.";
-    } catch (failure) {
-      error.textContent = failure.message;
-    } finally {
-      submit.disabled = false;
-    }
-  });
-  document.body.append(dialog);
-  dialog.showModal();
-}
-function allocationButton(program, name, amount, label, semester = "") {
+function allocationButton(program, name, label, semester = "") {
   if (!program?.code || !window.ctlSheetWritable || !window.ctlSheetSaveAllocation) return "";
   return `<button class="secondary" type="button" data-allocation-program="${esc(program.id)}"
-    data-allocation-name="${esc(name)}" data-allocation-amount="${amount ?? ""}" data-allocation-semester="${esc(semester)}">${esc(label)}</button>`;
+    data-allocation-name="${esc(name)}" data-allocation-semester="${esc(semester)}">${esc(label)}</button>`;
 }
 $("operationPanel").addEventListener("click", event => {
   const button = event.target.closest("[data-allocation-program]");
   if (!button) return;
   const program = programs.find(item => item.id === button.dataset.allocationProgram);
-  if (program) openDepartmentBudget(program, button.dataset.allocationName,
-    button.dataset.allocationAmount === "" ? null : Number(button.dataset.allocationAmount), button.dataset.allocationSemester);
+  if (program) openOperationEntry(undefined, {
+    programId: program.id,
+    department: button.dataset.allocationName,
+    semester: button.dataset.allocationSemester
+  });
 });
 function renderOperations() {
   const local = !shared && !window.ctlSheetActive;
@@ -795,7 +754,7 @@ function renderOperations() {
     departmentBudgetRows(program, allocations, source).map(item => [departmentSemesterKey(program, item.name, item.semester), item])
   )]));
   const actions = $("allocationActions");
-  if (actions) actions.innerHTML = academic.map(program => allocationButton(program, "", null,
+  if (actions) actions.innerHTML = academic.map(program => allocationButton(program, "",
     academic.length === 1 ? "＋ 학과 배정 추가" : "＋ 학과 배정 추가 · " + program.name)).join("");
   const records = source.filter(record => names.has(record.programId) && displayedOperationKinds(record).length).reverse();
   const groups = Map.groupBy(records, operationGroupKey);
@@ -837,7 +796,7 @@ function renderOperations() {
     !activeDepartments.get(program.id)?.has(key)).map(([, item]) =>
     `<tr><td>${esc(program.name)}</td><td>—</td><td>배정</td><td>${esc(item.name)}${item.semester ? "<br>" + esc(item.semester) : ""}</td>
     <td>${won(item.allocated)}</td><td>—</td><td>${won(item.allocated - item.spent)}</td><td>—</td>
-    <td><div class="actions">${allocationButton(program, item.name, item.allocated, "수정", item.semester)}
+    <td><div class="actions">${allocationButton(program, item.name, "수정", item.semester)}
       ${window.ctlSheetAllocationUrl ? `<a href="${esc(window.ctlSheetAllocationUrl)}&amp;range=A${item.allocationRow}"
         target="_blank" rel="noopener">시트에서 열기</a>` : ""}</div></td></tr>`)).join("");
   $("operationRows").innerHTML = history + allocationOnly || '<tr><td colspan="9">표시할 운영 기록이 없습니다.</td></tr>';
@@ -850,7 +809,7 @@ function operationGroupKey(record) {
   return JSON.stringify([record.programId, normalize(record.department), record.semester ?? "", faculty]);
 }
 let editingOperation;
-function openOperationEntry(record) {
+function openOperationEntry(record, allocationEntry) {
   if (!programs.length) {
     $("operationNotice").textContent = "프로그램 관리에서 프로그램을 먼저 등록하세요.";
     return;
@@ -858,8 +817,10 @@ function openOperationEntry(record) {
   editingOperation = record;
   const form = $("operationForm");
   form.reset();
+  form.elements.department.readOnly = !!allocationEntry?.department;
+  if (form.elements.semester) form.elements.semester.dataset.fixed = allocationEntry?.semester ?? "";
   if (form.elements.allocationAmount) delete form.elements.allocationAmount.dataset.departmentKey;
-  $("operationDialogTitle").textContent = record ? "지출·실적 수정" : "지출·실적 등록";
+  $("operationDialogTitle").textContent = record || allocationEntry?.department ? "지출·실적 수정" : "지출·실적 등록";
   $("operationFacultyRows").replaceChildren();
   for (const member of operationFaculty(record ?? {})) addOperationFaculty(member);
   $("operationExpenseRows").replaceChildren();
@@ -868,12 +829,17 @@ function openOperationEntry(record) {
   const select = $("operationEntryProgram");
   select.replaceChildren(new Option("프로그램 선택", ""), ...programs.map(programOption));
   const filtered = operatingPrograms();
-  select.value = record?.programId || $("operationProgram").value || (filtered.length === 1 ? filtered[0].id : "");
-  select.disabled = !!record;
+  select.value = record?.programId || allocationEntry?.programId || $("operationProgram").value || (filtered.length === 1 ? filtered[0].id : "");
+  select.disabled = !!(record || allocationEntry);
+  if (allocationEntry) {
+    form.elements.department.value = allocationEntry.department;
+    if (form.elements.semester) form.elements.semester.value = allocationEntry.semester ?? "";
+  }
   for (const input of form.querySelectorAll('[name="kind"]')) input.disabled =
     record?.sheetOperation
       ? (record.sheetOperation.department ? input.value !== "programAverage" : input.value === "programAverage")
-      : input.value !== "programAverage" && !!record && hasOperation(record, "programAverage");
+      : allocationEntry ? input.value === "programAverage" :
+        input.value !== "programAverage" && !!record && hasOperation(record, "programAverage");
   if (record) {
     if (form.elements.memo) form.elements.memo.value = record.label ?? "";
     for (const field of ["date", "department", "semester"]) {
@@ -951,8 +917,8 @@ function updateOperationEntry() {
     const required = academic && program.allocationMode === "학기별";
     semester.hidden = !required;
     const field = semester.querySelector("select");
-    field.disabled = !required;
-    field.required = required;
+    field.disabled = !required || !!field.dataset.fixed;
+    field.required = required && !field.dataset.fixed;
   }
   $("operationDepartment").hidden = !academic;
   $("operationDepartment").querySelector("input").disabled = !academic;
@@ -1084,7 +1050,7 @@ $("operationForm").addEventListener("submit", async event => {
   if (needsAllocation && (!department || !Number.isSafeInteger(allocation) || allocation < 0)) {
     return fail("학과명과 0 이상의 원 단위 배정액을 입력하세요.");
   }
-  const semester = String(data.get("semester") ?? "");
+  const semester = String(data.get("semester") ?? event.currentTarget.elements.semester?.dataset.fixed ?? "");
   if (needsAllocation && program.allocationMode === "학기별" && !["1학기", "2학기"].includes(semester)) return fail("학기를 선택하세요.");
   const allocationOnly = !old && !kinds.length && needsAllocation;
   if (!kinds.length && !retained.length && !allocationOnly) return fail("기록 유형을 하나 이상 선택하세요.");
