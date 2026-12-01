@@ -477,7 +477,7 @@
       completionStatus(program) === "done" ? "완료 (O)" : completionStatus(program) === "pending" ? "미완료 (X)" : "운영중",
       program.budget];
 
-  async function allocationRequests(program, department, amount, semester = "") {
+  async function allocationRequests(program, department, amount, semester = "", memo) {
     if (semester && !["1학기", "2학기"].includes(semester)) throw new Error("학기를 확인하세요.");
     const tab = "학과별 예산 배분";
     let sheetId = writeSheetIds.get(tab);
@@ -534,11 +534,12 @@
         start: { sheetId, rowIndex, columnIndex: 0 }, rows: [newRow], fields: "userEnteredValue,userEnteredFormat.numberFormat"
       } });
     }
+    if (memo !== undefined) requests.push(updateRow(sheetId, rowIndex, 6, [memo]));
     if (semester && existing == null) requests.push(updateRow(sheetId, rowIndex, 7, [semester]));
     return requests;
   }
-  window.ctlSheetSaveAllocation = async (program, department, amount, semester = "") =>
-    write(await allocationRequests(program, department, amount, semester));
+  window.ctlSheetSaveAllocation = async (program, department, amount, semester = "", memo) =>
+    write(await allocationRequests(program, department, amount, semester, memo));
 
   function insertMetrics(requests, metrics) {
     if (!metrics.length) return;
@@ -708,7 +709,7 @@
     } } } };
   }
 
-  window.ctlSheetSaveOperation = async (program, record, allocation = null) => {
+  window.ctlSheetSaveOperation = async (program, record, allocation = null, allocationMemo) => {
     if (!program.code) throw new Error("파트 탭 Y열에 프로그램코드를 입력하고 최신 기록을 다시 불러오세요.");
     const achievements = operationAchievements(record);
     const date = record.date;
@@ -737,11 +738,11 @@
       [date, program.code, record.department, item.name, item.amount, null, null, ...suffix]);
     const metrics = achievements.map(item =>
       [date, program.code, record.department, null, null, item.indicatorName, item.value, ...suffix]);
-    const budget = allocation == null ? [] : await allocationRequests(program, record.department, allocation, record.semester);
+    const budget = allocation == null ? [] : await allocationRequests(program, record.department, allocation, record.semester, allocationMemo);
     await write([...setup, ...budget, reservation, append(tab, [...expenses, ...metrics], sheetId)]);
   };
 
-  window.ctlSheetUpdateOperation = async (record, draft, allocation = null) => {
+  window.ctlSheetUpdateOperation = async (record, draft, allocation = null, allocationMemo) => {
     const { tab, rowIndex, original, linkedRows = [], department: overall } = record.sheetOperation;
     const originals = [original, ...linkedRows];
     const row = rowIndex + 1;
@@ -801,7 +802,7 @@
       requests.push(append(tab, extraRows));
     }
     if (operationId) requests.unshift(operationId.reservation);
-    const budget = overall || allocation == null ? [] : await allocationRequests({ code: original[1] }, department, allocation, draft.semester);
+    const budget = overall || allocation == null ? [] : await allocationRequests({ code: original[1] }, department, allocation, draft.semester, allocationMemo);
     if (requests.length || budget.length) {
       await write(overall ? requests : [...budget, ...await activityColumnRequests(tab), ...requests]);
     }

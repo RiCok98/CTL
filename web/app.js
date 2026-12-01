@@ -730,13 +730,14 @@ function departmentBudgetRows(program, allocations, records) {
       semester: String(semester ?? "").trim(), allocated: null, spent: 0 });
     return departments.get(key);
   };
-  for (const [index, [code, name, amount, , , , , semester]] of allocations.entries()) {
+  for (const [index, [code, name, amount, , , , memo, semester]] of allocations.entries()) {
     if (!program.code || departmentBudgetKey(code) !== departmentBudgetKey(program.code) || typeof amount !== "number" ||
         !Number.isFinite(amount) || amount < 0) continue;
     const department = departmentFor(name, semester);
     if (department) {
       department.allocated = (department.allocated ?? 0) + amount;
       department.allocationRow ??= index + 2;
+      department.memo ??= String(memo ?? "");
     }
   }
   for (const record of records) {
@@ -951,6 +952,11 @@ function updateOperationAllocationAmount() {
   const match = departmentBudgetRows(program, window.ctlSheetAllocations ?? [], [])
     .find(item => departmentSemesterKey(item.name, item.semester) === department);
   field.value = match?.allocated ?? "";
+  const memo = form.elements.allocationMemo;
+  if (memo) {
+    memo.value = match?.memo ?? "";
+    memo.dataset.initialValue = memo.value;
+  }
 }
 function updateOperationEntry() {
   const program = programs.find(item => item.id === $("operationEntryProgram").value);
@@ -962,6 +968,11 @@ function updateOperationEntry() {
     allocation.hidden = !enabled;
     field.disabled = !enabled;
     field.required = enabled;
+    const memo = $("operationAllocationMemo");
+    if (memo) {
+      memo.hidden = !enabled;
+      memo.querySelector("input").disabled = !enabled;
+    }
     updateOperationAllocationAmount();
   }
   const semester = $("operationSemester");
@@ -1041,6 +1052,11 @@ function setOperationFields() {
   const needsAchievement = kinds.includes("indicator") || overall;
   const form = $("operationForm");
   form.elements.date.required = kinds.length > 0;
+  const recordMemo = $("operationRecordMemo");
+  if (recordMemo) {
+    recordMemo.hidden = !kinds.length;
+    form.elements.memo.disabled = !kinds.length;
+  }
   $("operationFacultyGroup").hidden = $("operationFacultyGroup").disabled = $("operationDepartment").hidden || !kinds.length;
   $("operationAmount").hidden = $("operationAmount").disabled = !kinds.includes("expense");
   $("operationIndicatorField").hidden = $("operationIndicatorField").disabled = !needsAchievement;
@@ -1150,10 +1166,13 @@ $("operationForm").addEventListener("submit", async event => {
     try {
       const current = needsAllocation ? departmentBudgetRows(program, window.ctlSheetAllocations ?? [], [])
         .find(item => departmentSemesterKey(item.name, item.semester) === departmentSemesterKey(department, semester))?.allocated : null;
-      const changed = allocation === current ? null : allocation;
-      if (allocationOnly) await window.ctlSheetSaveAllocation(program, department, allocation, semester);
-      else if (previous?.sheetOperation) await window.ctlSheetUpdateOperation(previous, record, changed);
-      else await window.ctlSheetSaveOperation(program, record, changed);
+      const memoField = event.currentTarget.elements.allocationMemo;
+      const memo = needsAllocation && memoField && memoField.value !== memoField.dataset.initialValue
+        ? memoField.value : undefined;
+      const changed = allocation === current && memo === undefined ? null : allocation;
+      if (allocationOnly) await window.ctlSheetSaveAllocation(program, department, allocation, semester, memo);
+      else if (previous?.sheetOperation) await window.ctlSheetUpdateOperation(previous, record, changed, memo);
+      else await window.ctlSheetSaveOperation(program, record, changed, memo);
       $("operationDialog").close();
       $("operationNotice").textContent = allocationOnly ? "학과 배정액을 저장했습니다." : "구글 시트에 기록을 저장했습니다.";
     } catch (error) {
