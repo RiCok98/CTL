@@ -328,6 +328,7 @@
       byId("sheetsRefresh").hidden = false;
       byId("storageMode").textContent = "구글 스프레드시트 공용 데이터";
       byId("sheetsOpen").textContent = "구글 시트 연결됨";
+      showSheetLink(bookId);
       const reconnect = byId("programReconnect");
       if (reconnect && !reconnect.hidden) {
         reconnect.hidden = true;
@@ -359,6 +360,13 @@
     return gis;
   }
 
+  function showSheetLink(id) {
+    const link = byId("sheetsDirectLink");
+    if (!link) return;
+    link.href = "https://docs.google.com/spreadsheets/d/" + sheetsId(id) + "/edit";
+    link.hidden = false;
+  }
+
   byId("sheetsOpen").onclick = () => {
     byId("sheetsDialog").showModal();
     loadGoogle().catch(error => message("sheetsStatus", error.message));
@@ -370,6 +378,7 @@
     byId("sheetsBook").value = config?.book ?? "";
     byId("sheetsClient").value = config?.client ?? "";
     if (config?.book && config?.client) {
+      showSheetLink(config.book);
       window.ctlSheetReconnect = true;
       byId("sheetsOpen").textContent = "구글 시트 다시 연결";
       message("sheetsStatus", "Google 계정으로 다시 연결하면 이 시트에 저장할 수 있습니다.");
