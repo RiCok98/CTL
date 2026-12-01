@@ -813,7 +813,7 @@ function renderOperations() {
   const groups = Map.groupBy(records, operationGroupKey);
   const history = [...groups.values()].map(group => {
     const first = group[0];
-    const heading = hasOperation(first, "programAverage") ? `<tr class="operation-group"><th colspan="9">${esc(names.get(first.programId))} · 부서입력(만족도 및 사후검사)</th></tr>` : first.department ? `<tr class="operation-group"><th colspan="9">
+    const heading = hasOperation(first, "programAverage") ? `<tr class="operation-group"><th colspan="10">${esc(names.get(first.programId))} · 부서입력(만족도 및 사후검사)</th></tr>` : first.department ? `<tr class="operation-group"><th colspan="10">
       ${esc(names.get(first.programId))} · ${esc(first.department)}${operationFaculty(first).length ?
         " · " + operationFaculty(first).map(member => esc(member.name)).join(", ") : ""}
       <small>${group.length}건 · 집행 ${won(sum(group.filter(record => hasOperation(record, "expense")), "amount"))}</small>
@@ -823,6 +823,10 @@ function renderOperations() {
       const key = departmentBudgetKey(record.department);
       const item = program ? budgets.get(record.programId)?.get(departmentSemesterKey(record.department, record.semester)) : null;
       const amount = item?.allocated;
+      const notes = [
+        item?.memo ? "배정: " + item.memo : "",
+        record.label ? (item?.memo ? "기록: " : "") + record.label : ""
+      ].filter(Boolean).map(esc).join("<br>");
       return `
     <tr><td>${esc(names.get(record.programId))}</td><td>${esc(record.date)}</td><td>${displayedOperationKinds(record).map(operationTypeLabel).join(" · ")}</td>
     <td>${[record.department, record.semester, ...operationFaculty(record).map(member =>
@@ -832,6 +836,7 @@ function renderOperations() {
       (record.expenseItems ?? []).map(item => "<br><small class=hint>" + esc(item.name) + " " + won(item.amount) + "</small>").join("") : "—"}</td>
     <td>${amount == null ? "—" : won(amount - item.spent)}</td>
     <td>${operationAchievements(record).map(i => esc(i.indicatorName) + " · " + number(i.value) + " " + esc(i.unit)).join("<br>") || "—"}</td>
+    <td style="white-space:pre-wrap;min-width:7rem;max-width:16rem;overflow-wrap:anywhere">${notes || "—"}</td>
     <td>${record.sheetUrl ? `<div class="actions">${record.sheetOperation && window.ctlSheetWritable && window.ctlSheetUpdateOperation ?
       `<button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>` : ""}
       <a href="${esc(record.sheetUrl)}" target="_blank" rel="noopener">시트에서 열기</a></div>` :
@@ -849,10 +854,11 @@ function renderOperations() {
     !activeDepartments.get(program.id)?.has(key)).map(([, item]) =>
     `<tr><td>${esc(program.name)}</td><td>—</td><td>배정</td><td>${esc(item.name)}${item.semester ? "<br>" + esc(item.semester) : ""}</td>
     <td>${won(item.allocated)}</td><td>—</td><td>${won(item.allocated - item.spent)}</td><td>—</td>
+    <td style="white-space:pre-wrap;min-width:7rem;max-width:16rem;overflow-wrap:anywhere">${esc(item.memo || "—")}</td>
     <td><div class="actions">${allocationButton(program, item.name, "수정", item.semester)}
       ${window.ctlSheetAllocationUrl ? `<a href="${esc(window.ctlSheetAllocationUrl)}&amp;range=A${item.allocationRow}"
         target="_blank" rel="noopener">시트에서 열기</a>` : ""}</div></td></tr>`)).join("");
-  $("operationRows").innerHTML = history + allocationOnly || '<tr><td colspan="9">표시할 운영 기록이 없습니다.</td></tr>';
+  $("operationRows").innerHTML = history + allocationOnly || '<tr><td colspan="10">표시할 운영 기록이 없습니다.</td></tr>';
 }
 function operationGroupKey(record) {
   if (hasOperation(record, "programAverage")) return "program-average:" + record.programId;
