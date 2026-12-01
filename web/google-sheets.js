@@ -13,7 +13,7 @@
   let sheetColumnCounts = new Map();
   const activityTab = "지출·실적";
   const partActivityTabs = tabNames.map(tab => tab + " 지출·실적");
-  const activityTabs = [activityTab, ...partActivityTabs];
+  let activityTabs = [activityTab, ...partActivityTabs];
   const activityHeaders = ["운영교원 이름", "기록 ID", "교원 유형", "학기"];
   let busy = false;
   let loading = false;
@@ -287,7 +287,10 @@
       const indicatorRowCount = indicatorSheet?.gridProperties.rowCount ?? 0;
       const readIndicators = indicatorRowCount >= 2 && indicatorSheet.gridProperties.columnCount >= 7;
       if (readIndicators) rangeQuery.append("ranges", quoteTab(indicatorTab) + "!A2:G" + indicatorRowCount);
-      const activityRanges = [...activityTabs.map(tab => [tab, 12, 7]), ["부서입력", 5, 4]].map(([name, end, columns]) => {
+      // The updated workbook uses this helper only for its consolidated, read-only view.
+      const sources = tabs.sheets.some(sheet => sheet.properties.title === "_CTL_통합")
+        ? partActivityTabs : [activityTab, ...partActivityTabs];
+      const activityRanges = [...sources.map(tab => [tab, 12, 7]), ["부서입력", 5, 4]].map(([name, end, columns]) => {
         const grid = tabs.sheets.find(sheet => sheet.properties.title === name)?.properties.gridProperties;
         if (!grid || grid.rowCount < 2 || grid.columnCount < columns) return false;
         rangeQuery.append("ranges", quoteTab(name) + "!A2:" + String.fromCharCode(64 + Math.min(end, grid.columnCount)) + Math.min(5000, grid.rowCount));
@@ -320,6 +323,7 @@
         [indicatorTab, "부서입력"].every(name => sheetIds.has(name));
       writeSheetIds = sheetIds;
       sheetColumnCounts = new Map(tabs.sheets.map(({properties}) => [properties.title, properties.gridProperties.columnCount]));
+      activityTabs = sources;
       const history = activityData.flatMap((rows, index) =>
         readOperationHistory(records, rows, index === 0 ? departmentRows : [], sheetIds, activityTabs[index]));
       window.ctlSheetOperationRecords = history.sort((a, b) => a.date.localeCompare(b.date));
