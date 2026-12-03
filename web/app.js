@@ -795,7 +795,12 @@ function renderOperations() {
     <tr><td><button class="edit" type="button" data-filter-operation="${esc(p.id)}">${esc(p.name)}</button></td>
     <td>${p.year || "—"}</td><td>${esc(p.fund)}</td><td>${esc(p.part || "미분류")}</td><td>${esc(p.lead || "—")}</td>
     <td>${won(p.budget)}</td><td>${displayAllocation(programAllocationTotal(p), p.budget)}</td><td>${won(p.spent)}</td><td>${won(p.budget-p.spent)}</td><td>${pct(p.spent,p.budget)}</td>
-    <td class="hint">${indicatorsFor(p).map(i => esc(i.indicator || "기본 지표") + " " + pct(i.actual,i.target)).join("<br>")}</td>
+    <td>${indicatorsFor(p).map(indicator => {
+      const { actual, target, unit } = indicator;
+      const valueWithUnit = value => value == null ? "—" : number(value) + esc(unit ? (unit === "%" ? unit : " " + unit) : "");
+      return `<div><b>${esc(indicator.indicator || "기본 지표")}</b> · ${pct(actual, target)}<br>
+        <small class="hint">달성 ${valueWithUnit(actual)} / 목표 ${valueWithUnit(target)}</small></div>`;
+    }).join("")}</td>
     <td>${completionLabels[completionStatus(p)]}</td></tr>`
   ).join("") || '<tr><td colspan="12">조건에 맞는 프로그램이 없습니다.</td></tr>';
   const names = new Map(visible.map(program => [program.id, program.name]));
