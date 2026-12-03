@@ -742,11 +742,12 @@
     await write([...setup, ...budget, reservation, append(tab, [...expenses, ...metrics], sheetId)]);
   };
 
-  window.ctlSheetUpdateOperation = async (record, draft, allocation = null, allocationMemo) => {
+  async function verifiedOperationRows(record) {
     const { tab, rowIndex, original, linkedRows = [], department: overall } = record.sheetOperation;
     const originals = [original, ...linkedRows];
     const row = rowIndex + 1;
-    const end = overall ? "E" : String.fromCharCode(64 + Math.min(sheetColumnCounts.get(tab), 12));
+    const columns = Math.min(sheetColumnCounts.get(tab), overall ? 5 : 12);
+    const end = String.fromCharCode(64 + columns);
     const range = encodeURIComponent(quoteTab(tab) + "!A" + row + ":" + end + (row + linkedRows.length));
     const result = await googleApi("/values/" + range, { valueRenderOption: "UNFORMATTED_VALUE" });
     if (originals.some((saved, offset) => {
@@ -756,6 +757,36 @@
     })) {
       throw new Error("시트의 해당 행이 변경됐습니다. 최신 기록을 불러온 뒤 다시 수정하세요.");
     }
+    return { originals, columns };
+  }
+  window.ctlSheetRemoveOperation = async record => {
+    const { tab, rowIndex } = record.sheetOperation;
+    const { originals, columns } = await verifiedOperationRows(record);
+    const sheetId = writeSheetIds.get(tab);
+    await write(originals.map((_, offset) =>
+      updateRow(sheetId, rowIndex + offset, 0, Array(columns).fill(null))));
+  };
+  window.ctlSheetRemoveAllocation = async (program, item) => {
+    const tab = "학과별 예산 배분";
+    const sheetId = writeSheetIds.get(tab);
+    const columns = Math.min(sheetColumnCounts.get(tab), 8);
+    const row = item.allocationRow;
+    const range = encodeURIComponent(quoteTab(tab) + "!A" + row + ":" + String.fromCharCode(64 + columns) + row);
+    const {values} = await googleApi("/values/" + range, { valueRenderOption: "UNFORMATTED_VALUE" });
+    const [code, name, amount, , , , memo, semester] = values?.[0] ?? [];
+    if (departmentBudgetKey(code) !== departmentBudgetKey(program.code) ||
+        departmentSemesterKey(name, semester) !== departmentSemesterKey(item.name, item.semester) ||
+        amount !== item.allocated || String(memo ?? "") !== (item.memo ?? "")) {
+      throw new Error("시트의 해당 배정 행이 변경됐습니다. 최신 기록을 불러온 뒤 다시 삭제하세요.");
+    }
+    const requests = [updateRow(sheetId, row - 1, 0, [null, null, null])];
+    if (columns >= 7) requests.push(updateRow(sheetId, row - 1, 6, Array(columns - 6).fill(null)));
+    await write(requests);
+  };
+
+  window.ctlSheetUpdateOperation = async (record, draft, allocation = null, allocationMemo) => {
+    const { tab, rowIndex, original, department: overall } = record.sheetOperation;
+    const { originals } = await verifiedOperationRows(record);
     const date = typeof original[0] === "number"
       ? Date.parse(draft.date + "T00:00:00Z") / 86400000 + 25569 : draft.date;
     const achievements = operationAchievements(draft).map(item => ({name: item.indicatorName, value: item.value}));

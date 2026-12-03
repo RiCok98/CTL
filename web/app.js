@@ -844,6 +844,8 @@ function renderOperations() {
     <td style="white-space:pre-wrap;min-width:7rem;max-width:16rem;overflow-wrap:anywhere">${notes || "—"}</td>
     <td>${record.sheetUrl ? `<div class="actions">${record.sheetOperation && window.ctlSheetWritable && window.ctlSheetUpdateOperation ?
       `<button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>` : ""}
+      ${record.sheetOperation && window.ctlSheetWritable && window.ctlSheetRemoveOperation ?
+        `<button class="edit danger" type="button" data-remove-operation="${esc(record.id)}">삭제</button>` : ""}
       <a href="${esc(record.sheetUrl)}" target="_blank" rel="noopener">시트에서 열기</a></div>` :
       `<div class="actions"><button class="edit" type="button" data-edit-operation="${esc(record.id)}">수정</button>
     <button class="edit danger" type="button" data-remove-operation="${esc(record.id)}">삭제</button></div>`}</td></tr>`;
@@ -861,6 +863,9 @@ function renderOperations() {
     <td>${won(item.allocated)}</td><td>—</td><td>${won(item.allocated - item.spent)}</td><td>—</td>
     <td style="white-space:pre-wrap;min-width:7rem;max-width:16rem;overflow-wrap:anywhere">${esc(item.memo || "—")}</td>
     <td><div class="actions">${allocationButton(program, item.name, "수정", item.semester)}
+      ${window.ctlSheetWritable && window.ctlSheetRemoveAllocation ?
+        `<button class="edit danger" type="button" data-remove-allocation="${esc(program.id)}"
+          data-allocation-name="${esc(item.name)}" data-allocation-semester="${esc(item.semester)}">삭제</button>` : ""}
       ${window.ctlSheetAllocationUrl ? `<a href="${esc(window.ctlSheetAllocationUrl)}&amp;range=A${item.allocationRow}"
         target="_blank" rel="noopener">시트에서 열기</a>` : ""}</div></td></tr>`)).join("");
   $("operationRows").innerHTML = history + allocationOnly || '<tr><td colspan="10">표시할 운영 기록이 없습니다.</td></tr>';
@@ -1204,7 +1209,7 @@ $("operationForm").addEventListener("submit", async event => {
     $("operationError").textContent = "운영 기록을 저장하지 못했습니다. 브라우저 저장 공간을 확인하세요.";
   }
 });
-$("operationRows").addEventListener("click", event => {
+$("operationRows").addEventListener("click", async event => {
   const editId = event.target.closest("[data-edit-operation]")?.dataset.editOperation;
   if (editId) {
     if (window.ctlSheetActive) {
@@ -1225,8 +1230,34 @@ $("operationRows").addEventListener("click", event => {
     if (record) openOperationEntry(record);
     return;
   }
-  const id = event.target.closest("[data-remove-operation]")?.dataset.removeOperation;
-  if (id && confirm("이 운영 기록을 삭제할까요?")) saveOperations(records => records.filter(record => record.id !== id));
+  const button = event.target.closest("[data-remove-operation], [data-remove-allocation]");
+  if (!button || button.disabled) return;
+  const id = button.dataset.removeOperation;
+  if (!window.ctlSheetActive) {
+    if (id && confirm("이 운영 기록을 삭제할까요?")) saveOperations(records => records.filter(record => record.id !== id));
+    return;
+  }
+  if (!window.ctlSheetWritable) return;
+  const program = programs.find(item => item.id === button.dataset.removeAllocation);
+  const allocation = program ? departmentBudgetRows(program, window.ctlSheetAllocations ?? [], []).find(item =>
+    departmentSemesterKey(item.name, item.semester) ===
+    departmentSemesterKey(button.dataset.allocationName, button.dataset.allocationSemester)) : null;
+  const record = id ? window.ctlSheetOperationRecords?.find(item => item.id === id) : null;
+  if (!allocation && !record) return;
+  const name = allocation ? [program.name, allocation.name, allocation.semester].filter(Boolean).join(" · ") :
+    [programs.find(item => item.id === record.programId)?.name, record.department, record.date].filter(Boolean).join(" · ");
+  const kind = allocation ? "학과 배정액과 배정 비고" : "이 건의 지출·실적";
+  if (!confirm("구글 시트에서 삭제할까요?\n" + name + " · " + kind)) return;
+  button.disabled = true;
+  try {
+    if (allocation) await window.ctlSheetRemoveAllocation(program, allocation);
+    else await window.ctlSheetRemoveOperation(record);
+    $("operationNotice").textContent = "선택한 기록을 구글 시트에서 삭제했습니다.";
+  } catch (error) {
+    $("operationNotice").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
 });
 window.addEventListener("storage", event => {
   if (event.key === operationsKey) {
